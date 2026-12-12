@@ -148,6 +148,16 @@ def build_live_router(registry):
         response=JSONResponse({"paired":True},headers={"Cache-Control":"no-store"})
         response.set_cookie(COOKIE,value,max_age=TTL,secure=True,httponly=True,samesite="strict",path=PATH)
         return response
+    @router.post("/live/activate")
+    def activate(body:PairRequest,request:Request):
+        check_origin(request)
+        try:
+            value=pairings.redeem_ticket(body.token,request.cookies.get(COOKIE))
+        except AuthorizationError:
+            raise HTTPException(401,"Enlace vencido o utilizado") from None
+        response=JSONResponse({"paired":True},headers={"Cache-Control":"no-store"})
+        response.set_cookie(COOKIE,value,max_age=TTL,secure=True,httponly=True,samesite="strict",path=PATH)
+        return response
     @router.post("/live/unpair")
     def unpair(request:Request):
         check_origin(request)
