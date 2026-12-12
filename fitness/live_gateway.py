@@ -1,0 +1,181 @@
+"""Authenticated audio bridge for the Fitness pilot. Never logs audio or keys."""
+import asyncio
+import base64
+import json
+import logging
+import os
+import time
+from collections import deque
+from pathlib import Path
+from urllib.parse import urlencode
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, Response
+from fitness.tenancy import AuthorizationError
+from fitness.live_tools import build_setup, execute_tool
+
+LOG = logging.getLogger("lukmi.live")
+ORIGIN = "https://lukmi.chatgo.ia.bo"
+ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+MAX_SECONDS = 120
+MAX_BYTES = 32000 * MAX_SECONDS
+MAX_STARTS = 10
+
+def config(registry):
+    # Separate server-only key; never served by a web route.
+    p = registry.root.parent / "live.key"
+    if p.stat().st_mode & 0o077 or not p.is_file():
+        raise ValueError("Permisos de clave inválidos")
+    key = p.read_text().strip()
+    if not key or len(key) > 256 or any(ch.isspace() for ch in key):
+        raise ValueError("Clave inválida")
+    model = os.environ.get("LUKMI_LIVE_MODEL", "gemini-3.1-flash-live-preview")
+    return ENDPOINT+"?"+urlencode({"key":key}), build_setup(model,"fitness")
+
+class Budget:
+    def __init__(self):
+        self.active=False
+        self.starts=deque()
+    def acquire(self, now):
+        while self.starts and self.starts[0] <= now-3600:
+            self.starts.popleft()
+        if self.active or len(self.starts)>=MAX_STARTS:
+            return False
+        self.active=True
+        self.starts.append(now)
+        return True
+    def release(self):
+        self.active=False
+
+def valid_audio(data):
+    return isinstance(data,bytes) and 0<len(data)<=12800 and len(data)%2==0
+
+async def relay(browser, gemini, registry, principal):
+    async def event(kind, **extra):
+        await browser.send_json({"type":kind,**extra})
+    await event("ready")
+    await gemini.send(json.dumps({"realtimeInput":{"text":"Inicia la atención con un saludo breve."}}))
+    async def upload():
+        total=0
+        started=time.monotonic()
+        while True:
+            message=await browser.receive()
+            if message["type"]=="websocket.disconnect":
+                return
+            if message.get("text")=="stop":
+                return
+            audio=message.get("bytes")
+            if not valid_audio(audio):
+                raise ValueError("Trama inválida")
+            total+=len(audio)
+            if total>MAX_BYTES or total>32000*(time.monotonic()-started+2):
+                raise ValueError("Límite de audio")
+            await gemini.send(json.dumps({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":base64.b64encode(audio).decode("ascii")}}}))
+    async def download():
+        count=0
+        async for raw in gemini:
+            data=json.loads(raw)
+            calls=data.get("toolCall",{}).get("functionCalls",[])
+            if calls:
+                results=[]
+                for fc in calls:
+                    count+=1
+                    if count>20:
+                        raise ValueError("Límite de herramientas")
+                    result=await asyncio.to_thread(execute_tool,registry,principal,fc.get("name"),fc.get("args",{}))
+                    results.append({"id":fc["id"],"name":fc["name"],"response":result})
+                await gemini.send(json.dumps({"toolResponse":{"functionResponses":results}}))
+            if data.get("goAway"):
+                await event("finish")
+                return
+            content=data.get("serverContent",{})
+            if content.get("interrupted"):
+                await event("interrupt")
+                continue
+            for part in content.get("modelTurn",{}).get("parts",[]):
+                inline=part.get("inlineData",{})
+                mime=inline.get("mimeType","")
+                if mime.startswith("audio/pcm"):
+                    if "rate=" in mime and "rate=24000" not in mime:
+                        raise ValueError("Frecuencia no compatible")
+                    audio=base64.b64decode(inline["data"],validate=True)
+                    if len(audio)>512000 or len(audio)%2:
+                        raise ValueError("Audio de salida inválido")
+                    await browser.send_bytes(audio)
+            if content.get("turnComplete"):
+                await event("turn")
+    async def authorization():
+        while True:
+            await asyncio.sleep(5)
+            await asyncio.to_thread(registry.fitness_service,principal)
+    tasks=[asyncio.create_task(f()) for f in (upload,download,authorization)]
+    try:
+        done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+
+def build_live_router(registry):
+    router=APIRouter()
+    budget=Budget()
+    @router.get("/live/")
+    def page():
+        html=Path(__file__).with_name("live.html").read_text()
+        return HTMLResponse(html,headers={"Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
+    @router.get("/live/audio.js")
+    def script():
+        return Response(Path(__file__).with_name("live_audio.js").read_text(),media_type="application/javascript",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+    @router.get("/live/worklet.js")
+    def worklet():
+        return Response(Path(__file__).with_name("live_worklet.js").read_text(),media_type="application/javascript",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+    @router.websocket("/live/ws")
+    async def live(browser:WebSocket):
+        if browser.headers.get("origin")!=ORIGIN:
+            await browser.close(code=1008)
+            return
+        await browser.accept()
+        acquired=False
+        try:
+            raw=await asyncio.wait_for(browser.receive_text(),timeout=5)
+            if len(raw)>256: raise ValueError("Autenticación inválida")
+            msg=json.loads(raw)
+            if not isinstance(msg,dict) or set(msg)!={"token"}:
+                raise ValueError("Autenticación inválida")
+            principal=await asyncio.to_thread(registry.authenticate,msg["token"],"fitness","device")
+            url,setup=await asyncio.to_thread(config,registry)
+            acquired=budget.acquire(time.monotonic())
+            if not acquired:
+                await browser.send_json({"type":"error","message":"Límite de sesiones del piloto."})
+                await browser.close(code=1013)
+                return
+            from websockets.asyncio.client import connect
+            async with asyncio.timeout(MAX_SECONDS):
+                async with connect(url,open_timeout=10,close_timeout=2,max_size=2000000,max_queue=8) as gemini:
+                    await gemini.send(json.dumps(setup))
+                    first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=12))
+                    if "setupComplete" not in first:
+                        raise ValueError("Configuración rechazada")
+                    await relay(browser,gemini,registry,principal)
+            await browser.close()
+        except WebSocketDisconnect:
+            pass
+        except (AuthorizationError,ValueError,TypeError,KeyError):
+            try: await browser.close(code=1008)
+            except Exception: pass
+        except TimeoutError:
+            try:
+                await browser.send_json({"type":"finish"})
+                await browser.close()
+            except Exception: pass
+        except Exception as exc:
+            # Never log exception messages: upstream URLs can contain credentials.
+            LOG.warning("Live relay closed: %s",type(exc).__name__)
+            try:
+                await browser.send_json({"type":"error","message":"Conexión de voz no disponible."})
+                await browser.close(code=1011)
+            except Exception: pass
+        finally:
+            if acquired: budget.release()
+    return router
