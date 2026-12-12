@@ -71,19 +71,19 @@ async function refresh(show=true){
     if(show)state(paired?"Listo para iniciar":"Dispositivo pendiente de activación");
   }catch{paired=false;$("start").disabled=true;if(show)state("No se pudo verificar el dispositivo.");}
 }
-$("pair").onclick=async()=>{
-  const token=$("token").value.trim();
-  if(!/^[A-Za-z0-9_-]{43}$/.test(token)){state("Credencial no válida.");return;}
-  $("pair").disabled=true;
-  try{
-    const r=await fetch("pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});
-    if(!r.ok)throw Error();
-    $("token").value="";
-    await refresh();
-  }catch{state("No se pudo activar el dispositivo.");}
-  finally{$("pair").disabled=false;}
-};
-refresh();
+async function boot(){
+  const ticket=new URLSearchParams(location.hash.slice(1)).get("activate");
+  if(ticket){
+    history.replaceState(null,"",location.pathname);
+    state("Activando dispositivo…");
+    try{
+      const r=await fetch("activate",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:ticket})});
+      if(!r.ok)throw Error();
+      await refresh();
+    }catch{await refresh(false);if(!paired)state("Enlace vencido o no disponible.");}
+  }else await refresh();
+}
+boot();
 $("start").onclick=start;$("stop").onclick=()=>finish();
-window.addEventListener("pagehide",()=>{finish();$("token").value="";});
+window.addEventListener("pagehide",()=>{finish();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&ctx)finish("Atención finalizada al ocultar la pantalla.");});
