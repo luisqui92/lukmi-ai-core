@@ -66,4 +66,6 @@ def build_tenant_router(registry):
 
     from fitness.enrollment import build_enrollment_router
     router.include_router(build_enrollment_router(registry))
+    from fitness.live_gateway import build_live_router
+    router.include_router(build_live_router(registry))
     return router
