@@ -1,5 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id);
+let paired=false;
 let ctx=null, stream=null, socket=null, worklet=null, ready=false, generation=0, next=0, playing=new Set(), timer=null;
 function state(text,mode="idle"){$("status").textContent=text;document.body.dataset.state=mode;}
 function clearAudio(){for(const s of playing){try{s.stop();}catch{}}playing.clear();next=ctx?ctx.currentTime:0;}
@@ -10,7 +11,7 @@ function finish(text="Atención finalizada"){
   if(worklet){worklet.port.onmessage=null;worklet.disconnect();worklet=null;}
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
   if(ctx){ctx.close().catch(()=>{});ctx=null;}
-  $("start").disabled=false;$("stop").disabled=true;state(text);
+  $("start").disabled=!paired;$("stop").disabled=true;state(text);
 }
 function play(bytes){
   if(!ctx||bytes.byteLength%2)return;
@@ -23,8 +24,7 @@ function play(bytes){
 }
 async function start(){
   if(ctx)return;
-  const key=$("token").value.trim();
-  if(!/^[A-Za-z0-9_-]{43}$/.test(key)){state("Introduce la clave comercial del dispositivo.");return;}
+  if(!paired){state("Dispositivo pendiente de activación.");return;}
   $("start").disabled=true;$("stop").disabled=false;
   const id=++generation;state("Conectando…");
   try{
@@ -41,7 +41,7 @@ async function start(){
     mute.gain.value=0;input.connect(worklet);worklet.connect(mute);mute.connect(ctx.destination);
     const url=new URL("ws",location.href);url.protocol="wss:";
     const w=new WebSocket(url);socket=w;w.binaryType="arraybuffer";
-    w.onopen=()=>{if(id===generation)w.send(JSON.stringify({token:key}));};
+
     w.onmessage=e=>{
       if(id!==generation)return;
       if(e.data instanceof ArrayBuffer){if(ready)play(e.data);return;}
@@ -52,7 +52,7 @@ async function start(){
       if(d.type==="error")finish(d.message||"Error de conexión");
     };
     w.onerror=()=>{if(id===generation)finish("No se pudo conectar con la voz Live.");};
-    w.onclose=()=>{if(id===generation)finish(ready?"Atención finalizada":"Conexión rechazada o no disponible.");};
+    w.onclose=()=>{if(id===generation){finish(ready?"Atención finalizada":"Conexión rechazada o no disponible.");refresh(false);}};
     worklet.port.onmessage=e=>{
       if(id!==generation||!ready||w.readyState!==1)return;
       if(w.bufferedAmount>64000){finish("Conexión lenta. Vuelve a iniciar.");return;}
@@ -61,6 +61,29 @@ async function start(){
     timer=setTimeout(()=>{if(id===generation)finish("Tiempo de atención finalizado.");},120000);
   }catch{if(id===generation)finish("No se pudo iniciar el micrófono o el audio.");}
 }
+async function refresh(show=true){
+  try{
+    const r=await fetch("status",{cache:"no-store",credentials:"same-origin"});
+    if(!r.ok)throw Error();
+    paired=(await r.json()).paired===true;
+    $("activation").hidden=paired;
+    $("start").disabled=!paired||!!ctx;
+    if(show)state(paired?"Listo para iniciar":"Dispositivo pendiente de activación");
+  }catch{paired=false;$("start").disabled=true;if(show)state("No se pudo verificar el dispositivo.");}
+}
+$("pair").onclick=async()=>{
+  const token=$("token").value.trim();
+  if(!/^[A-Za-z0-9_-]{43}$/.test(token)){state("Credencial no válida.");return;}
+  $("pair").disabled=true;
+  try{
+    const r=await fetch("pair",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});
+    if(!r.ok)throw Error();
+    $("token").value="";
+    await refresh();
+  }catch{state("No se pudo activar el dispositivo.");}
+  finally{$("pair").disabled=false;}
+};
+refresh();
 $("start").onclick=start;$("stop").onclick=()=>finish();
 window.addEventListener("pagehide",()=>{finish();$("token").value="";});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&ctx)finish("Atención finalizada al ocultar la pantalla.");});
