@@ -3,7 +3,9 @@ const $=id=>document.getElementById(id);
 let paired=false;
 let ctx=null, stream=null, socket=null, worklet=null, ready=false, generation=0, next=0, playing=new Set(), timer=null;
 function state(text,mode="idle"){$("status").textContent=text;document.body.dataset.state=mode;}
-function clearAudio(){for(const s of playing){try{s.stop();}catch{}}playing.clear();next=ctx?ctx.currentTime:0;}
+let dropTurn=false;
+const MAX_QUEUED_AUDIO=45;
+function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch{}}playing.clear();next=ctx?ctx.currentTime:0;dropTurn=false;}
 function finish(text="Atención finalizada"){
   generation++;ready=false;clearTimeout(timer);clearAudio();
   const w=socket;socket=null;
@@ -14,12 +16,14 @@ function finish(text="Atención finalizada"){
   $("start").disabled=!paired;$("stop").disabled=true;state(text);
 }
 function play(bytes){
-  if(!ctx||bytes.byteLength%2)return;
-  if(next-ctx.currentTime>5){finish("Audio retrasado. Inicia una nueva atención.");return;}
+  if(!ctx||!bytes.byteLength||bytes.byteLength%2||dropTurn)return;
+  // Gemini can produce several seconds of speech in a fraction of a second.
+  // Queued playback duration is not network latency. Never close a live session for this.
+  if(Math.max(0,next-ctx.currentTime)+bytes.byteLength/48000>MAX_QUEUED_AUDIO){dropTurn=true;return;}
   const dv=new DataView(bytes),b=ctx.createBuffer(1,bytes.byteLength/2,24000),ch=b.getChannelData(0);
   for(let i=0;i<ch.length;i++)ch[i]=dv.getInt16(i*2,true)/32768;
   const source=ctx.createBufferSource();source.buffer=b;source.connect(ctx.destination);
-  playing.add(source);source.onended=()=>{playing.delete(source);if(!playing.size&&ready)state("Escuchando","listening");};
+  playing.add(source);source.onended=()=>{if(!playing.delete(source))return;if(!playing.size&&ready)state("Escuchando","listening");};
   next=Math.max(next,ctx.currentTime+.035);source.start(next);next+=b.duration;state("Hablando","speaking");
 }
 async function start(){
@@ -48,6 +52,7 @@ async function start(){
       let d;try{d=JSON.parse(e.data);}catch{finish("Respuesta no válida");return;}
       if(d.type==="ready"){ready=true;state("Escuchando","listening");}
       if(d.type==="interrupt"){clearAudio();state("Escuchando","listening");}
+      if(d.type==="turn"){dropTurn=false;}
       if(d.type==="finish")finish("Tiempo de atención finalizado.");
       if(d.type==="error")finish(d.message||"Error de conexión");
     };
