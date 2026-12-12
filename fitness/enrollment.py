@@ -102,6 +102,9 @@ class Enrollment:
                     return result("Primero confirma la solicitud. El proveedor de pagos aún no está conectado.","enrollment_payment_pending")
                 if phase=="confirm" and command in {"que plan","cuanto era","repite"}:
                     return result("El importe es "+price(row["amount_minor"])+" bolivianos. Di sí para confirmar o no para cancelar.","enrollment_confirm")
+            if phase=="confirm":
+                # An unrelated turn invalidates the pending verbal confirmation.
+                state("choose")
             return {"handled":False}
 
 class Turn(BaseModel):
