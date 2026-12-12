@@ -64,4 +64,6 @@ def build_tenant_router(registry):
     def attendance(p: Ref, service=Depends(device)):
         return run(service.request_attendance, p.reference)
 
+    from fitness.enrollment import build_enrollment_router
+    router.include_router(build_enrollment_router(registry))
     return router
