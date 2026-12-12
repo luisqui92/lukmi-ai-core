@@ -55,3 +55,26 @@ class PairingTests(unittest.TestCase):
         with self.assertRaises(AuthorizationError):self.p.resolve(v)
     def test_anonymous(self):
         self.assertEqual(self.c.get(self.url+"status").json(),{"paired":False})
+
+    def test_ticket_single_use(self):
+        ticket=self.p.issue_ticket(self.token)
+        v=self.p.redeem_ticket(ticket)
+        self.assertEqual(self.p.resolve(v).credential_id,self.id)
+        with self.assertRaises(AuthorizationError):self.p.redeem_ticket(ticket)
+    def test_ticket_expiry(self):
+        ticket=self.p.issue_ticket(self.token)
+        with self.r.connection() as c:c.execute("UPDATE live_activation_tickets SET expires=0")
+        with self.assertRaises(AuthorizationError):self.p.redeem_ticket(ticket)
+    def test_ticket_replacement(self):
+        a=self.p.issue_ticket(self.token);b=self.p.issue_ticket(self.token)
+        with self.assertRaises(AuthorizationError):self.p.redeem_ticket(a)
+        self.assertEqual(self.p.resolve(self.p.redeem_ticket(b)).credential_id,self.id)
+    def test_ticket_http(self):
+        ticket=self.p.issue_ticket(self.token)
+        self.assertEqual(self.c.post(self.url+"activate",json={"token":ticket}).status_code,403)
+        r=self.c.post(self.url+"activate",headers={"origin":ORIGIN},json={"token":ticket})
+        self.assertEqual(r.status_code,200)
+        self.assertIn("HttpOnly",r.headers["set-cookie"])
+        self.assertEqual(self.c.post(self.url+"activate",headers={"origin":ORIGIN},json={"token":ticket}).status_code,401)
+    def test_no_key_input(self):
+        self.assertNotIn('id="token"',self.c.get(self.url).text)
