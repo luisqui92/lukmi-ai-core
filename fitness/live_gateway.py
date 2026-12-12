@@ -8,10 +8,16 @@ import time
 from collections import deque
 from pathlib import Path
 from urllib.parse import urlencode
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request, HTTPException
+from fastapi.responses import HTMLResponse, Response, JSONResponse
 from fitness.tenancy import AuthorizationError
 from fitness.live_tools import build_setup, execute_tool
+
+from fitness.live_pairing import Pairings, COOKIE, PATH, TTL
+from pydantic import BaseModel, Field
+
+class PairRequest(BaseModel):
+    token: str = Field(min_length=43,max_length=43)
 
 LOG = logging.getLogger("lukmi.live")
 ORIGIN = "https://lukmi.chatgo.ia.bo"
@@ -120,6 +126,35 @@ async def relay(browser, gemini, registry, principal):
 def build_live_router(registry):
     router=APIRouter()
     budget=Budget()
+    pairings=Pairings(registry)
+    def check_origin(request):
+        if request.headers.get("origin")!=ORIGIN:
+            raise HTTPException(403,"Origen no autorizado")
+    @router.get("/live/status")
+    def status(request:Request):
+        try:
+            pairings.resolve(request.cookies.get(COOKIE))
+            active=True
+        except AuthorizationError:
+            active=False
+        return JSONResponse({"paired":active},headers={"Cache-Control":"no-store"})
+    @router.post("/live/pair")
+    def pair(body:PairRequest,request:Request):
+        check_origin(request)
+        try:
+            value=pairings.create(body.token,request.cookies.get(COOKIE))
+        except AuthorizationError:
+            raise HTTPException(401,"Credencial no autorizada") from None
+        response=JSONResponse({"paired":True},headers={"Cache-Control":"no-store"})
+        response.set_cookie(COOKIE,value,max_age=TTL,secure=True,httponly=True,samesite="strict",path=PATH)
+        return response
+    @router.post("/live/unpair")
+    def unpair(request:Request):
+        check_origin(request)
+        pairings.remove(request.cookies.get(COOKIE))
+        response=JSONResponse({"paired":False},headers={"Cache-Control":"no-store"})
+        response.delete_cookie(COOKIE,path=PATH,secure=True,httponly=True,samesite="strict")
+        return response
     @router.get("/live/")
     def page():
         html=Path(__file__).with_name("live.html").read_text()
@@ -138,12 +173,16 @@ def build_live_router(registry):
         await browser.accept()
         acquired=False
         try:
-            raw=await asyncio.wait_for(browser.receive_text(),timeout=5)
-            if len(raw)>256: raise ValueError("Autenticación inválida")
-            msg=json.loads(raw)
-            if not isinstance(msg,dict) or set(msg)!={"token"}:
-                raise ValueError("Autenticación inválida")
-            principal=await asyncio.to_thread(registry.authenticate,msg["token"],"fitness","device")
+            if browser.cookies.get(COOKIE):
+                principal=await asyncio.to_thread(pairings.resolve,browser.cookies[COOKIE])
+            else:
+                # Legacy authorized terminal/native clients remain supported.
+                raw=await asyncio.wait_for(browser.receive_text(),timeout=5)
+                if len(raw)>256: raise ValueError("Autenticación inválida")
+                msg=json.loads(raw)
+                if not isinstance(msg,dict) or set(msg)!={"token"}:
+                    raise ValueError("Autenticación inválida")
+                principal=await asyncio.to_thread(registry.authenticate,msg["token"],"fitness","device")
             url,setup=await asyncio.to_thread(config,registry)
             acquired=budget.acquire(time.monotonic())
             if not acquired:
