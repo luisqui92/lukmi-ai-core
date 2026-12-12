@@ -44,4 +44,6 @@ def build_manager_router(registry):
             }.items():
                 result[key] = [dict(r) for r in c.execute(sql)]
         return JSONResponse(result, headers=NO_CACHE)
+    from fitness.members import build_members_router
+    router.include_router(build_members_router(registry))
     return router
