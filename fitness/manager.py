@@ -54,4 +54,6 @@ def build_manager_router(registry):
     router.include_router(build_whatsapp_coach_router(registry))
     from fitness.meta_webhook import build_meta_router
     router.include_router(build_meta_router(registry))
+    from fitness.manager_sessions import build_session_router
+    router.include_router(build_session_router(registry))
     return router
