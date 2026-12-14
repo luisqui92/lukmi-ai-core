@@ -5,13 +5,28 @@ import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 from fitness.meta_webhook import load_config, private_file
 from fitness.tenancy import TenantRegistry
 from fitness.whatsapp_coach import WhatsAppCoach
 
-INTRO="athletika_bienvenida_v1"
-DAILY="athletika_recordatorio_v1"
+INTRO="atletika_bienvenida_v1"
+DAILY="atletika_recordatorio_v1"
 LOCAL=timezone(timedelta(hours=-4))
+
+def approved_templates(cfg,token,waba,language):
+    if not isinstance(waba,str) or not re.fullmatch(r"[0-9]{8,24}",waba):
+        raise ValueError("Falta ID de cuenta de WhatsApp")
+    result={}
+    for name in (INTRO,DAILY):
+        query=urlencode({"name":name,"fields":"name,status,language","limit":100})
+        req=Request("https://graph.facebook.com/"+cfg["version"]+"/"+waba+"/message_templates?"+query,
+                    headers={"Authorization":"Bearer "+token})
+        with urlopen(req,timeout=10) as response:
+            rows=json.loads(response.read(262144)).get("data",[])
+        statuses={r.get("status") for r in rows if r.get("name")==name and r.get("language")==language}
+        result[name]="APPROVED" if statuses=={"APPROVED"} else ",".join(sorted(str(s) for s in statuses)) or "NOT_FOUND"
+    return result
 
 def send_template(cfg,token,phone,name,language):
     body={"messaging_product":"whatsapp","recipient_type":"individual","to":phone,
@@ -79,6 +94,7 @@ def run(service,config,send,*,at=None,apply=False):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--status",action="store_true")
     args=parser.parse_args()
     root=Path("/opt/lukmi-ai/data")
     config=json.loads(private_file(root/"coach-reminders.json"))
@@ -88,6 +104,13 @@ def main():
     principal=registry.authenticate(cfg["device_token"],"fitness","device")
     service=registry.fitness_service(principal)
     token=private_file(root/"meta.key")
+    if args.status or (args.apply and config.get("enabled") is True):
+        statuses=approved_templates(cfg,token,config.get("waba_id"),config.get("language","es"))
+        print(json.dumps({"templates":statuses},ensure_ascii=False))
+        if args.status:return
+        if any(s!="APPROVED" for s in statuses.values()):
+            print("Envío bloqueado: plantillas no aprobadas")
+            return
     counts=run(service,config,lambda phone,name,lang:send_template(cfg,token,phone,name,lang),apply=args.apply)
     print(json.dumps(counts))
 if __name__=="__main__":main()
