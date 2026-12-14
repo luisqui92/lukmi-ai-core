@@ -1,6 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 let paired=false;
+let standbyAudio=null, micInput=null, micMute=null;
 let ctx=null, stream=null, socket=null, worklet=null, ready=false, generation=0, next=0, playing=new Set(), timer=null;
 function state(text,mode="idle"){$("status").textContent=text;document.body.dataset.state=mode;}
 let dropTurn=false;
@@ -11,8 +12,10 @@ function finish(text="Atención finalizada"){
   const w=socket;socket=null;
   if(w){try{if(w.readyState===1)w.send("stop");w.close();}catch{}}
   if(worklet){worklet.port.onmessage=null;worklet.disconnect();worklet=null;}
+  if(micInput){micInput.disconnect();micInput=null;}
+  if(micMute){micMute.disconnect();micMute=null;}
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
-  if(ctx){ctx.close().catch(()=>{});ctx=null;}
+  if(ctx){if(ctx!==standbyAudio)ctx.close().catch(()=>{});ctx=null;}
   $("start").disabled=!paired;$("stop").disabled=true;state(text);
 }
 function play(bytes){
@@ -32,7 +35,7 @@ async function start(){
   $("start").disabled=true;$("stop").disabled=false;
   const id=++generation;state("Conectando…");
   try{
-    ctx=new AudioContext();await ctx.resume();
+    ctx=standbyAudio||new AudioContext();await ctx.resume();
     if(id!==generation)return;
     if(ctx.sampleRate<16000)throw Error("sample rate");
     const media=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
@@ -41,8 +44,8 @@ async function start(){
     await ctx.audioWorklet.addModule("worklet.js");
     if(id!==generation)return;
     worklet=new AudioWorkletNode(ctx,"lukmi-capture");
-    const input=ctx.createMediaStreamSource(stream), mute=ctx.createGain();
-    mute.gain.value=0;input.connect(worklet);worklet.connect(mute);mute.connect(ctx.destination);
+    micInput=ctx.createMediaStreamSource(stream);micMute=ctx.createGain();
+    micMute.gain.value=0;micInput.connect(worklet);worklet.connect(micMute);micMute.connect(ctx.destination);
     const url=new URL("ws",location.href);url.protocol="wss:";
     const w=new WebSocket(url);socket=w;w.binaryType="arraybuffer";
 
@@ -72,6 +75,7 @@ async function refresh(show=true){
     if(!r.ok)throw Error();
     paired=(await r.json()).paired===true;
     $("activation").hidden=paired;
+    $("presence").disabled=!paired;
     $("start").disabled=!paired||!!ctx;
     if(show)state(paired?"Listo para iniciar":"Dispositivo pendiente de activación");
   }catch{paired=false;$("start").disabled=true;if(show)state("No se pudo verificar el dispositivo.");}
@@ -90,5 +94,91 @@ async function boot(){
 }
 boot();
 $("start").onclick=start;$("stop").onclick=()=>finish();
-window.addEventListener("pagehide",()=>{finish();});
-document.addEventListener("visibilitychange",()=>{if(document.hidden&&ctx)finish("Atención finalizada al ocultar la pantalla.");});
+window.addEventListener("pagehide",()=>{finish();disablePresence();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){if(ctx)finish("Atención finalizada al ocultar la pantalla.");disablePresence();}});
+
+
+// Local face presence only: no identification, images or video uploads.
+const VISION="/lukmi-ai/v1/client/vision-assets/";
+let visionGeneration=0, camera=null, detector=null, visionTimer=null, presenceEnabled=false;
+let seenSince=null, absentSince=null, latched=false;
+function presenceStep(now,visible,busy){
+  if(visible){
+    absentSince=null;
+    if(seenSince===null)seenSince=now;
+    if(busy)latched=true;
+    if(!latched&&!busy&&now-seenSince>=1000){latched=true;return "start";}
+  }else{
+    seenSince=null;
+    if(absentSince===null)absentSince=now;
+    if(now-absentSince>=4000){
+      latched=false;
+      if(busy)return "finish";
+    }
+  }
+  return "";
+}
+function disablePresence(){
+  visionGeneration++;presenceEnabled=false;
+  clearInterval(visionTimer);visionTimer=null;
+  if(camera){camera.getTracks().forEach(t=>t.stop());camera=null;}
+  if(detector){detector.close();detector=null;}
+  $("camera").srcObject=null;
+  if(standbyAudio){
+    const a=standbyAudio;standbyAudio=null;
+    if(a!==ctx)a.close().catch(()=>{});
+  }
+  seenSince=null;absentSince=null;latched=false;
+  $("presence").textContent="Activar modo recepción";
+  $("presenceInfo").textContent="Cámara desactivada";
+}
+async function enablePresence(){
+  if(!paired||ctx||presenceEnabled)return;
+  const id=++visionGeneration;
+  presenceEnabled=true;
+  $("presence").textContent="Desactivar modo recepción";
+  $("presenceInfo").textContent="Iniciando cámara…";
+  try{
+    standbyAudio=new AudioContext();
+    await standbyAudio.resume();
+    if(id!==visionGeneration)return;
+    const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:320},height:{ideal:240}},audio:false});
+    if(id!==visionGeneration){media.getTracks().forEach(t=>t.stop());return;}
+    camera=media;
+    const video=$("camera");video.srcObject=camera;await video.play();
+    const {FaceDetector,FilesetResolver}=await import(VISION+"vision_bundle.mjs");
+    const files=await FilesetResolver.forVisionTasks(VISION+"wasm");
+    if(id!==visionGeneration)return;
+    const local=await FaceDetector.createFromOptions(files,{baseOptions:{modelAssetPath:VISION+"face.tflite"},runningMode:"VIDEO",minDetectionConfidence:.65});
+    if(id!==visionGeneration){local.close();return;}
+    detector=local;
+    $("presenceInfo").textContent="Recepción automática activa";
+    let previous=-1;
+    visionTimer=setInterval(()=>{
+      if(id!==visionGeneration||!detector||video.readyState<2||video.currentTime===previous)return;
+      previous=video.currentTime;
+      try{
+        const now=performance.now();
+        const faces=detector.detectForVideo(video,now).detections;
+        const visible=faces.some(d=>{
+          const b=d.boundingBox;
+          return b&&b.width/video.videoWidth>=.15&&Math.abs((b.originX+b.width/2)/video.videoWidth-.5)<=.33;
+        });
+        const action=presenceStep(now,visible,!!ctx);
+        if(action==="start"&&paired){start();}
+        if(action==="finish")finish("Atención finalizada. Gracias por tu visita.");
+      }catch{
+        disablePresence();
+        $("presenceInfo").textContent="Detector no disponible. Usa el inicio manual.";
+      }
+    },250);
+  }catch{
+    if(id!==visionGeneration)return;
+    disablePresence();
+    $("presenceInfo").textContent="No se pudo activar la cámara. Usa el inicio manual.";
+  }
+}
+$("presence").onclick=()=>{
+  if(presenceEnabled){if(ctx)finish();disablePresence();}
+  else enablePresence();
+};
