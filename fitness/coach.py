@@ -60,7 +60,7 @@ class Coach:
         for r in rows[:500]:
             if str(local.isoweekday()) not in r["weekdays"].split(","):continue
             items.append({"reference":r["reference"],"scheduled_local":day+"T"+r["reminder_time"]+":00-04:00",
-                "message":"¡Hola! ¿Tienes previsto entrenar hoy? Puedes revisar tu rutina con tu entrenador. Si prefieres descansar, también está bien.",
+                "message":"¡Buen día! Tu equipo de Athletika Wellness te recuerda que cada pequeño esfuerzo cuenta. Reserva un momento para moverte, toma agua, come variado y descansa cuando lo necesites. ¿Qué te gustaría entrenar hoy? Si no deseas recibir recordatorios, responde PAUSA.",
                 "status":"preview_only"})
         return {"date":day,"delivery_enabled":False,"items":items,"has_more":len(rows)>500}
 
