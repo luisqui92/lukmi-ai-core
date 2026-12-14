@@ -48,4 +48,6 @@ def build_manager_router(registry):
     router.include_router(build_members_router(registry))
     from fitness.settlements import build_settlements_router
     router.include_router(build_settlements_router(registry))
+    from fitness.coach import build_coach_router
+    router.include_router(build_coach_router(registry))
     return router
