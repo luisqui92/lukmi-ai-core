@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 let paired=false;
 let standbyAudio=null, micInput=null, micMute=null;
+const workletLoaded=new WeakSet();
 let ctx=null, stream=null, socket=null, worklet=null, ready=false, generation=0, next=0, playing=new Set(), timer=null;
 function state(text,mode="idle"){$("status").textContent=text;document.body.dataset.state=mode;}
 let dropTurn=false;
@@ -41,7 +42,11 @@ async function start(){
     const media=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
     if(id!==generation){media.getTracks().forEach(t=>t.stop());return;}
     stream=media;
-    await ctx.audioWorklet.addModule("worklet.js");
+    const audioContext=ctx;
+    if(!workletLoaded.has(audioContext)){
+      await audioContext.audioWorklet.addModule("worklet.js");
+      workletLoaded.add(audioContext);
+    }
     if(id!==generation)return;
     worklet=new AudioWorkletNode(ctx,"lukmi-capture");
     micInput=ctx.createMediaStreamSource(stream);micMute=ctx.createGain();
@@ -78,7 +83,7 @@ async function refresh(show=true){
     $("presence").disabled=!paired;
     $("start").disabled=!paired||!!ctx;
     if(show)state(paired?"Listo para iniciar":"Dispositivo pendiente de activación");
-  }catch{paired=false;$("start").disabled=true;if(show)state("No se pudo verificar el dispositivo.");}
+  }catch{paired=false;$("start").disabled=true;$("presence").disabled=true;if(show)state("No se pudo verificar el dispositivo.");}
 }
 async function boot(){
   const ticket=new URLSearchParams(location.hash.slice(1)).get("activate");
