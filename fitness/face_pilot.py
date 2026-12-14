@@ -1,9 +1,8 @@
-"""Supervised 1:1 facial pilot. No images or embeddings accepted by server.
-Client results are untrusted; human confirmation is required for attendance.
-"""
+"""Opt-in local face pilot. Automatic entries are device reports, not verified identity or access authorization. No biometric data reaches server."""
 import hashlib
 import secrets
 import time
+from datetime import datetime,timezone
 from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, HTMLResponse, FileResponse
@@ -31,6 +30,9 @@ class FacePilot:
                 CREATE TABLE IF NOT EXISTS face_pilot_requests(
                 request_id TEXT PRIMARY KEY REFERENCES attendance_requests(id),source TEXT NOT NULL,
                 verified_by TEXT,verified_at TEXT);
+                CREATE TABLE IF NOT EXISTS face_auto_grants(
+                    digest TEXT PRIMARY KEY,member_id TEXT NOT NULL REFERENCES members(id),device TEXT NOT NULL,
+                    expires INTEGER NOT NULL,consent_at TEXT NOT NULL, UNIQUE(member_id,device));
             """)
     def ticket(self,ref):
         self.s.ident(ref)
@@ -42,16 +44,46 @@ class FacePilot:
             c.execute("DELETE FROM face_enrollment_tickets WHERE expires<=? OR member_id=?",(int(time.time()),m["id"]))
             c.execute("INSERT INTO face_enrollment_tickets VALUES(?,?,?)",(digest(code),m["id"],int(time.time())+300))
         return {"code":code,"expires_seconds":300}
-    def redeem(self,ref,code,consent):
+    def redeem(self,ref,code,consent,device=None,automatic=False):
         self.s.ident(ref)
         if not consent:raise BusinessError("Se requiere autorización voluntaria")
         with self.s.connection() as c:
             c.execute("BEGIN IMMEDIATE")
-            m=c.execute("""SELECT t.digest FROM face_enrollment_tickets t JOIN members m ON t.member_id=m.id
+            m=c.execute("""SELECT t.digest,t.member_id FROM face_enrollment_tickets t JOIN members m ON t.member_id=m.id
                 WHERE t.digest=? AND m.reference=? AND m.active=1 AND t.expires>?""",(digest(code),ref,int(time.time()))).fetchone()
             if not m:raise BusinessError("Código inválido o vencido")
             c.execute("DELETE FROM face_enrollment_tickets WHERE digest=?",(m["digest"],))
+            if automatic:
+                if not device:raise BusinessError("Tablet no autorizada")
+                c.execute("DELETE FROM face_auto_grants WHERE expires<=? OR (member_id=? AND device=?)",(int(time.time()),m["member_id"],device))
+                if c.execute("SELECT count(*) FROM face_auto_grants WHERE device=?",(device,)).fetchone()[0]>=5:
+                    raise BusinessError("Piloto limitado a cinco socios por tablet")
+                grant=secrets.token_urlsafe(32);expires=int(time.time())+86400
+                c.execute("INSERT INTO face_auto_grants VALUES(?,?,?,?,?)",(digest(grant),m["member_id"],device,expires,now()))
+                return {"ok":True,"grant":grant,"expires":expires}
         return {"ok":True}
+    def revoke(self,ref):
+        self.s.ident(ref)
+        with self.s.connection() as c:
+            c.execute("DELETE FROM face_auto_grants WHERE member_id IN (SELECT id FROM members WHERE reference=?)",(ref,))
+        return {"revoked":True}
+    def auto_entry(self,grant,device):
+        day=today().isoformat()
+        with self.s.connection() as c:
+            c.execute("BEGIN IMMEDIATE")
+            m=c.execute("""SELECT m.id,m.reference,m.name FROM face_auto_grants g JOIN members m ON m.id=g.member_id
+                WHERE g.digest=? AND g.device=? AND g.expires>? AND m.active=1""",(digest(grant),device,int(time.time()))).fetchone()
+            if not m:raise BusinessError("Registro no vigente; consulta recepción")
+            if not c.execute("SELECT 1 FROM membership_periods WHERE member_id=? AND starts<=? AND ends>=?",(m["id"],day,day)).fetchone():
+                raise BusinessError("Consulta en recepción")
+            recent=c.execute("""SELECT a.id FROM attendance_requests a JOIN face_pilot_requests f ON a.id=f.request_id
+                WHERE a.reference=? AND a.status IN ('pending_verification','verified','pilot_auto')
+                AND a.created>=? LIMIT 1""",(m["reference"],datetime.fromtimestamp(time.time()-600,timezone.utc).isoformat())).fetchone()
+            if recent:return {"status":"already_recorded","access_authorized":False}
+            key=secrets.token_urlsafe(24)
+            c.execute("INSERT INTO attendance_requests VALUES(?,?,?,?)",(key,m["reference"],"pilot_auto",now()))
+            c.execute("INSERT INTO face_pilot_requests(request_id,source) VALUES(?,?)",(key,"device_face_pilot"))
+            return {"status":"pilot_auto","first_name":m["name"].split()[0],"access_authorized":False}
     def request(self,ref,source):
         self.s.ident(ref)
         if source not in ("manual","face_local_unverified"):raise BusinessError("Método inválido")
@@ -63,7 +95,7 @@ class FacePilot:
             if not c.execute("SELECT 1 FROM membership_periods WHERE member_id=? AND starts<=? AND ends>=?",(m["id"],day,day)).fetchone():
                 raise BusinessError("Consulta la vigencia en recepción")
             recent=c.execute("""SELECT a.id FROM attendance_requests a JOIN face_pilot_requests f ON f.request_id=a.id
-                WHERE a.reference=? AND a.status IN ('pending_verification','verified')
+                WHERE a.reference=? AND a.status IN ('pending_verification','verified','pilot_auto')
                 AND a.created>=? ORDER BY a.created DESC LIMIT 1""",
                 (ref,__import__("datetime").datetime.fromtimestamp(time.time()-300,__import__("datetime").timezone.utc).isoformat())).fetchone()
             if recent:return {"id":recent["id"],"status":"pending_review"}
@@ -78,7 +110,7 @@ class FacePilot:
         with self.s.connection() as c:
             c.execute("BEGIN IMMEDIATE")
             a=c.execute("""SELECT a.* FROM attendance_requests a JOIN face_pilot_requests f ON f.request_id=a.id
-                WHERE a.id=? AND a.status='pending_verification'""",(key,)).fetchone()
+                WHERE a.id=? AND a.status IN ('pending_verification','pilot_auto')""",(key,)).fetchone()
             if not a:raise BusinessError("Solicitud no disponible")
             if not c.execute("""SELECT 1 FROM members m JOIN membership_periods v ON v.member_id=m.id
                 WHERE m.reference=? AND m.active=1 AND v.starts<=? AND v.ends>=?""",(a["reference"],day,day)).fetchone():
@@ -92,6 +124,9 @@ class Ref(BaseModel):
 class Redeem(Ref):
     code:str=Field(min_length=22,max_length=22)
     consent:StrictBool
+    automatic:StrictBool=False
+class AutoEntry(BaseModel):
+    grant:str=Field(min_length=43,max_length=43,pattern="^[A-Za-z0-9_-]+$")
 class Checkin(Ref):
     source:str=Field(pattern="^(manual|face_local_unverified)$")
 class Confirm(BaseModel):
@@ -108,6 +143,9 @@ def build_face_admin_router(registry):
     @router.post("/admin/face/ticket")
     def ticket(body:Ref,x_admin_token:str=Header("")):
         return op(x_admin_token,lambda f,p:f.ticket(body.reference))
+    @router.post("/admin/face/revoke")
+    def revoke(body:Ref,x_admin_token:str=Header("")):
+        return op(x_admin_token,lambda f,p:f.revoke(body.reference))
     @router.post("/admin/face/confirm/{key}")
     def confirm(key:str,body:Confirm,x_admin_token:str=Header("")):
         return op(x_admin_token,lambda f,p:f.confirm(key,p.credential_id,body.confirmed))
@@ -148,7 +186,10 @@ def build_face_device_router(registry):
         return JSONResponse({"scope":digest(p.tenant_id+":"+p.credential_id)},headers=HEADERS)
     @router.post("/enroll")
     def enroll(body:Redeem,request:Request):
-        return op(request,lambda f,p:f.redeem(body.reference,body.code,body.consent))
+        return op(request,lambda f,p:f.redeem(body.reference,body.code,body.consent,p.credential_id,body.automatic))
+    @router.post("/auto-entry")
+    def auto_entry(body:AutoEntry,request:Request):
+        return op(request,lambda f,p:f.auto_entry(body.grant,p.credential_id))
     @router.post("/checkin")
     def checkin(body:Checkin,request:Request):
         return op(request,lambda f,p:f.request(body.reference,body.source))
