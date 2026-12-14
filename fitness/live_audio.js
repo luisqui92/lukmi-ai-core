@@ -8,7 +8,10 @@ function state(text,mode="idle"){$("status").textContent=text;document.body.data
 let dropTurn=false;
 const MAX_QUEUED_AUDIO=45;
 function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch{}}playing.clear();next=ctx?ctx.currentTime:0;dropTurn=false;}
+let enrollmentNonce=null,enrollmentTimer=null;
+function hideEnrollment(){clearTimeout(enrollmentTimer);enrollmentNonce=null;$("enrollment").hidden=true;}
 function finish(text="Atención finalizada"){
+  hideEnrollment();
   generation++;ready=false;clearTimeout(timer);clearAudio();
   const w=socket;socket=null;
   if(w){try{if(w.readyState===1)w.send("stop");w.close();}catch{}}
@@ -58,6 +61,19 @@ async function start(){
       if(id!==generation)return;
       if(e.data instanceof ArrayBuffer){if(ready)play(e.data);return;}
       let d;try{d=JSON.parse(e.data);}catch{finish("Respuesta no válida");return;}
+      if(d.type==="enrollment_proposal"){
+        clearTimeout(enrollmentTimer);enrollmentNonce=d.nonce;
+        $("enrollmentMessage").textContent=d.message;$("enrollment").hidden=false;
+        $("enrollConfirm").hidden=false;$("enrollCancel").hidden=false;
+        $("enrollConfirm").disabled=false;$("enrollCancel").disabled=false;
+        enrollmentTimer=setTimeout(()=>hideEnrollment(),45000);
+      }
+      if(d.type==="enrollment_result"){
+        hideEnrollment();$("enrollment").hidden=false;
+        $("enrollmentMessage").textContent=d.message;
+        $("enrollConfirm").hidden=true;$("enrollCancel").hidden=true;
+        enrollmentTimer=setTimeout(()=>hideEnrollment(),12000);
+      }
       if(d.type==="ready"){ready=true;state("Escuchando","listening");}
       if(d.type==="interrupt"){clearAudio();state("Escuchando","listening");}
       if(d.type==="turn"){dropTurn=false;}
@@ -208,3 +224,11 @@ $("presence").onclick=()=>{
   if(presenceEnabled){if(ctx)finish();disablePresence();}
   else enablePresence();
 };
+
+function decideEnrollment(confirm){
+  if(!enrollmentNonce||!socket||socket.readyState!==1)return;
+  $("enrollConfirm").disabled=true;$("enrollCancel").disabled=true;
+  socket.send(JSON.stringify({type:confirm?"enroll_confirm":"enroll_cancel",nonce:enrollmentNonce}));
+}
+$("enrollConfirm").onclick=()=>decideEnrollment(true);
+$("enrollCancel").onclick=()=>decideEnrollment(false);
