@@ -12,6 +12,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request, HTTPExce
 from fastapi.responses import HTMLResponse, Response, JSONResponse
 from fitness.tenancy import AuthorizationError
 from fitness.live_tools import build_setup, execute_tool
+from fitness.live_enrollment import LiveEnrollment
 
 from fitness.live_pairing import Pairings, COOKIE, PATH, TTL
 from pydantic import BaseModel, Field
@@ -56,6 +57,8 @@ def valid_audio(data):
     return isinstance(data,bytes) and 0<len(data)<=12800 and len(data)%2==0
 
 async def relay(browser, gemini, registry, principal):
+    enrollment=LiveEnrollment(registry,principal)
+    enrollment_lock=asyncio.Lock()
     async def event(kind, **extra):
         await browser.send_json({"type":kind,**extra})
     await event("ready")
@@ -69,6 +72,17 @@ async def relay(browser, gemini, registry, principal):
                 return
             if message.get("text")=="stop":
                 return
+            if message.get("text") is not None:
+                raw=message["text"]
+                if len(raw)>256: raise ValueError("Mensaje inválido")
+                command=json.loads(raw)
+                if not isinstance(command,dict) or set(command)!={"type","nonce"} or command["type"] not in ("enroll_confirm","enroll_cancel") or not isinstance(command["nonce"],str):
+                    raise ValueError("Mensaje inválido")
+                async with enrollment_lock:
+                    result=await asyncio.to_thread(enrollment.decide,command["nonce"],command["type"]=="enroll_confirm")
+                    await event("enrollment_result",**result)
+                    await gemini.send(json.dumps({"realtimeInput":{"text":"Resultado verificado del servidor: "+result["message"]+" Comunícalo brevemente, sin inventar."}}))
+                continue
             audio=message.get("bytes")
             if not valid_audio(audio):
                 raise ValueError("Trama inválida")
@@ -87,7 +101,12 @@ async def relay(browser, gemini, registry, principal):
                     count+=1
                     if count>20:
                         raise ValueError("Límite de herramientas")
-                    result=await asyncio.to_thread(execute_tool,registry,principal,fc.get("name"),fc.get("args",{}))
+                    if fc.get("name")=="preparar_inscripcion":
+                        async with enrollment_lock:
+                            result,proposal=await asyncio.to_thread(enrollment.prepare,fc.get("args",{}))
+                            if proposal: await event("enrollment_proposal",**proposal)
+                    else:
+                        result=await asyncio.to_thread(execute_tool,registry,principal,fc.get("name"),fc.get("args",{}))
                     results.append({"id":fc["id"],"name":fc["name"],"response":result})
                 await gemini.send(json.dumps({"toolResponse":{"functionResponses":results}}))
             if data.get("goAway"):
