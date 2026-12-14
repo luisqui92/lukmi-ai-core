@@ -38,7 +38,7 @@ class Enrollment:
                 draft_id TEXT REFERENCES drafts(id), updated INTEGER NOT NULL,
                 PRIMARY KEY(credential,session)
             )""")
-    def turn(self, credential, session, text):
+    def turn(self, credential, session, text, *, prepare_payment=False):
         try:
             session=str(UUID(session))
         except (ValueError,TypeError,AttributeError):
@@ -90,6 +90,10 @@ class Enrollment:
                 created=now()
                 c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?)",(key,p["id"],p["amount_minor"],"draft",created,created))
                 state("done",p["id"],p["amount_minor"],key)
+                if prepare_payment:
+                    payment=secrets.token_urlsafe(24)
+                    c.execute("INSERT INTO payment_requests VALUES(?,?,?,?,?)",(payment,key,p["amount_minor"],"not_connected",created))
+                    return result("Solicitud registrada. Referencia "+key[:12]+". Importe: "+price(p["amount_minor"])+" bolivianos. El pago debe completarse en recepción; el QR bancario todavía no está disponible. No se ha realizado ningún cobro.","enrollment_registered",reference=key[:12],payment_status="not_connected",amount_minor=p["amount_minor"],qr=None)
                 return result("Solicitud registrada. Tu referencia es "+key[:12]+". Completa tus datos y el pago en recepción. Todavía no tienes una membresía activa.","enrollment_registered",reference=key[:12])
             if phase in ("choose","confirm"):
                 candidate=re.sub(r"^(?:quiero (?:el )?(?:plan )?|el plan |plan |el )","",command)
