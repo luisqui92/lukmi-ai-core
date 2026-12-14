@@ -31,7 +31,7 @@ def valid_signature(secret,raw,signature):
     expected="sha256="+hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected,signature)
 
-def messages(payload,phone_id):
+def messages(payload,phone_id,*,dedicated=False):
     if not isinstance(payload,dict) or payload.get("object")!="whatsapp_business_account":return
     for entry in payload.get("entry",[])[:50]:
         if not isinstance(entry,dict):continue
@@ -45,7 +45,7 @@ def messages(payload,phone_id):
                     body=RelayInput(sender=msg["from"],message_id=msg["id"],timestamp=int(msg["timestamp"]),text=msg["text"]["body"])
                 except (KeyError,TypeError,ValueError,ValidationError):
                     continue
-                if re.match(r"(?i)^GYM(?:\s|$)",body.text.strip()):
+                if dedicated or re.match(r"(?i)^GYM(?:\s|$)",body.text.strip()):
                     yield body
 
 def send_text(cfg,token,sender,reply):
@@ -87,8 +87,9 @@ def build_meta_router(registry):
                     principal=registry.authenticate(cfg["device_token"],"fitness","device")
                     svc=WhatsAppCoach(registry.fitness_service(principal))
                     token=private_file(registry.root.parent/"meta.key")
-                    for msg in messages(payload,cfg["phone_id"]):
-                        result=svc.receive(msg)
+                    dedicated=cfg.get("dedicated_fitness") is True
+                    for msg in messages(payload,cfg["phone_id"],dedicated=dedicated):
+                        result=svc.receive(msg,dedicated=dedicated)
                         if result.get("reply"):send_text(cfg,token,msg.sender,result["reply"])
                 except AuthorizationError:raise HTTPException(503,"Vinculación no disponible") from None
                 except Exception:raise HTTPException(502,"No se completó el procesamiento") from None
