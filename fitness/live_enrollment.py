@@ -44,9 +44,11 @@ class LiveEnrollment:
         self.pending=None
         try:
             e=Enrollment(self.registry.fitness_service(self.principal))
-            r=e.turn(self.principal.credential_id,self.session,"si confirmo" if confirm else "cancelar")
+            r=e.turn(self.principal.credential_id,self.session,"si confirmo" if confirm else "cancelar",prepare_payment=True)
             result={"ok":r.get("intent")=="enrollment_registered","message":r.get("reply","No se registró la solicitud."),"reference":r.get("reference"),"payment_confirmed":False,"membership_active":False}
-            if result["ok"]:self.completed=(nonce,result)
+            if result["ok"]:
+                result.update(payment_status=r.get("payment_status","not_connected"),amount_minor=r.get("amount_minor"),qr=None)
+                self.completed=(nonce,result)
             return result
         except (AuthorizationError,BusinessError):
             return {"ok":False,"message":"No se pudo registrar la solicitud."}
