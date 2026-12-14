@@ -246,4 +246,6 @@ def build_live_router(registry):
             except Exception: pass
         finally:
             if acquired: budget.release()
+    from fitness.face_pilot import build_face_device_router
+    router.include_router(build_face_device_router(registry))
     return router
