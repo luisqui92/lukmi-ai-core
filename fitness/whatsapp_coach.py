@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, StrictInt
 from fitness.business import BusinessError
 from fitness.coach import Coach
 from fitness.members import today
+from fitness.coach_intents import intent
 from fitness.tenancy import AuthorizationError
 
 def digest(value):
@@ -65,11 +66,14 @@ class WhatsAppCoach:
             c.execute("DELETE FROM coach_invites WHERE member_id=?",(m["id"],))
             c.execute("UPDATE coach_preferences SET enabled=0 WHERE member_id=?",(m["id"],))
         return {"unlinked":True}
-    def receive(self,body):
+    def receive(self,body,*,dedicated=False):
         raw=body.text.strip()
         # A linked sender may still be a patient. Never infer routing from identity.
-        if not re.match(r"(?i)^GYM(?:\s|$)",raw):return {"handled":False}
-        cmd=raw[3:].strip()
+        addressed=bool(re.match(r"(?i)^GYM(?:\s|$)",raw))
+        if not addressed and not dedicated:return {"handled":False}
+        cmd=raw[3:].strip() if addressed else raw
+        normalized=intent(cmd)
+        if normalized:cmd=normalized
         stamp=int(time.time())
         if body.timestamp<stamp-300 or body.timestamp>stamp+60:
             return {"handled":True,"reply":None,"status":"expired"}
@@ -93,9 +97,15 @@ class WhatsAppCoach:
                     return reply("LUKMI Fitness: código inválido o ya utilizado. Consulta en recepción.")
                 c.execute("UPDATE coach_invites SET used=1 WHERE code_hash=?",(inv["code_hash"],))
                 c.execute("INSERT INTO coach_links(member_id,sender,linked_at) VALUES(?,?,?)",(inv["member_id"],body.sender,datetime.now(timezone.utc).isoformat()))
-                return reply("LUKMI Fitness: número vinculado para consultas del gimnasio. Escribe GYM AYUDA. Los recordatorios requieren autorización aparte. GYM BAJA desvincula tu número.")
+                return reply("LUKMI Fitness: número vinculado para consultas del gimnasio. Puedes preguntar por tu membresía, rutinas o beneficios. Los recordatorios requieren autorización aparte. Escribe BAJA para desvincular tu número en el modo exclusivo del gimnasio.")
+            if cmd.upper()=="PLANES":
+                rows=c.execute("SELECT name,amount_minor FROM plans WHERE active=1 ORDER BY amount_minor LIMIT 8").fetchall()
+                from fitness.enrollment import price
+                return reply("LUKMI Fitness: "+("\n".join(r["name"]+": "+price(r["amount_minor"])+" Bs" for r in rows) if rows else "Consulta los planes en recepción.")+" Para inscribirte, acércate a recepción.")
             if not linked or not linked["active"]:
                 return reply("LUKMI Fitness: solicita tu código de vinculación en recepción. No compartas datos personales por este chat.")
+            if cmd.upper()=="ALIMENTACION":
+                return reply("Para acompañar tu entrenamiento, prioriza comidas variadas, suficiente agua y descanso. Si necesitas un plan alimentario personalizado, consulta a un nutricionista.")
             member=linked["member_id"]
             day=today().isoformat()
             if cmd.upper()=="MEMBRESIA":
@@ -119,7 +129,7 @@ class WhatsAppCoach:
             if cmd.upper()=="PAUSA":
                 c.execute("UPDATE coach_preferences SET enabled=0 WHERE member_id=?",(member,))
                 return reply("LUKMI Fitness: recordatorios pausados. Consulta en recepción para reactivarlos.")
-            return reply("LUKMI Fitness: escribe GYM MEMBRESIA, GYM BENEFICIOS, GYM RUTINA, GYM ENTRENE, GYM OBJETIVO FUERZA, RESISTENCIA o MOVILIDAD, GYM PAUSA o GYM BAJA.")
+            return reply("LUKMI Fitness: puedo ayudarte con planes, tu membresía, objetivos de entrenamiento y beneficios. Por ejemplo: ¿Cuándo vence mi membresía? o ¿Qué descuentos tengo?"+("" if dedicated else " Empieza tu mensaje con GYM."))
 
 def build_whatsapp_coach_router(registry):
     router=APIRouter()
