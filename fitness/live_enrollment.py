@@ -31,8 +31,9 @@ class LiveEnrollment:
             if r.get("intent")!="enrollment_confirm":
                 return {"ok":False,"error":"Plan no disponible"},None
             # Display the exact quote from the deterministic backend.
+            quote=r["reply"].replace("¿Confirmas que prepare la solicitud? Di sí o no. ","")
             self.pending=(secrets.token_urlsafe(24),time.monotonic()+45)
-            return {"ok":True,"status":"awaiting_touch","message":r["reply"]+" Para guardar, pulsa Confirmar solicitud en la pantalla."}, {"nonce":self.pending[0],"message":r["reply"],"expires_seconds":45}
+            return {"ok":True,"status":"awaiting_touch","message":quote+" Para guardar, pulsa Confirmar solicitud en la pantalla."}, {"nonce":self.pending[0],"message":quote,"expires_seconds":45}
         except (AuthorizationError,BusinessError,TypeError):
             return {"ok":False,"error":"Operación no disponible"},None
     def decide(self,nonce,confirm):
