@@ -61,3 +61,20 @@ class LiveEnrollmentTests(unittest.TestCase):
     def test_unknown(self):
         self.assertFalse(self.e.prepare({"plan_code":"unknown"})[0]["ok"])
         self.assertEqual(self.count(),0)
+
+    def test_pending_payment_linked_atomically(self):
+        nonce=self.proposal()
+        with self.s.connection() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM payment_requests").fetchone()[0],0)
+        r=self.e.decide(nonce,True)
+        self.assertEqual(r["payment_status"],"not_connected")
+        self.assertEqual(r["amount_minor"],15000)
+        self.assertIsNone(r["qr"])
+        self.e.decide(nonce,True)
+        with self.s.connection() as c:
+            rows=c.execute("SELECT p.amount_minor,p.status,d.plan FROM payment_requests p JOIN drafts d ON p.draft=d.id").fetchall()
+        self.assertEqual([tuple(row) for row in rows],[(15000,"not_connected","mensual")])
+    def test_canceled_enrollment_has_no_payment(self):
+        self.e.decide(self.proposal(),False)
+        with self.s.connection() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM payment_requests").fetchone()[0],0)
