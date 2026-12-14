@@ -1,10 +1,10 @@
-"""Athletika pilot conversation presentation. Never store message text."""
+"""ATLETIKA pilot conversation presentation. Never store message text."""
 import re
 import time
 from fitness.enrollment import normalize
 from fitness.whatsapp_coach import digest
 
-BRAND="Athletika Wellness"
+BRAND="Centro Wellness ATLETIKA"
 HELLOS={"hola","buenas","buenos dias","buenas tardes","buenas noches","hey"}
 def present(service,sender,text,answer,*,dedicated=False):
     if not answer or not dedicated:return answer
@@ -19,10 +19,10 @@ def present(service,sender,text,answer,*,dedicated=False):
     raw=re.sub(r"(?i)^GYM\s+","",text.strip())
     if normalize(raw) in HELLOS:
         if not previous or stamp-previous[0]>=6*3600:
-            return "¡Hola! Soy el asistente virtual de Athletika Wellness. ¿En qué puedo ayudarte hoy? "+("Solicita tu código en recepción para consultar tus datos de socio." if "vinculaci" in answer.lower() else "Podemos hablar de tu entrenamiento, alimentación o membresía.")
+            return "¡Hola! Soy el asistente virtual de Centro Wellness ATLETIKA. ¿En qué puedo ayudarte hoy? "+("Solicita tu código en recepción para consultar tus datos de socio." if "vinculaci" in answer.lower() else "Podemos hablar de tu entrenamiento, alimentación o membresía.")
         return "¿En qué te ayudo? Podemos continuar con tu entrenamiento o tus consultas del gimnasio."
     answer=re.sub(r"(?i)\b(?:LUKMI|LU[KZ] ?MI) Fitness\b",BRAND,answer)
     answer=re.sub(r"(?i)^\s*[¡!¿?*]*(?:hola|buenos días|buenas tardes|buenas noches)[!¡,.:;\s*]*(?:qué gusto saludarte[!¡,.:;\s*]*)?","",answer).strip()
-    answer=re.sub(r"(?i)^\s*(?:soy (?:el )?(?:nuevo )?(?:asistente virtual|entrenador virtual|asistente|coach)(?: de)?\s+Athletika Wellness|soy Athletika Wellness)[!¡,.:;\s]*","",answer).strip()
-    answer=re.sub(r"(?i)^Athletika Wellness:\s*","",answer).strip()
+    answer=re.sub(r"(?i)^\s*(?:soy (?:el )?(?:nuevo )?(?:asistente virtual|entrenador virtual|asistente|coach)(?: de)?\s+(?:Centro Wellness ATLETIKA|Athletika Wellness)|soy (?:Centro Wellness ATLETIKA|Athletika Wellness))[!¡,.:;\s]*","",answer).strip()
+    answer=re.sub(r"(?i)^Centro Wellness ATLETIKA:\s*","",answer).strip()
     return answer or "¿En qué puedo ayudarte con tu entrenamiento?"
