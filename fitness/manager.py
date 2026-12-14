@@ -40,7 +40,7 @@ def build_manager_router(registry):
                 "benefits": "SELECT id,title,terms,active FROM benefits ORDER BY title LIMIT 100",
                 "drafts": "SELECT substr(id,1,12) AS reference,plan,amount_minor,status,created FROM drafts ORDER BY created DESC LIMIT 100",
                 "payments": "SELECT substr(p.id,1,12) AS reference,substr(p.draft,1,12) AS draft_reference,p.amount_minor,p.status,p.created FROM payment_requests p ORDER BY p.created DESC LIMIT 100",
-                "attendance": "SELECT reference,status,created FROM attendance_requests ORDER BY created DESC LIMIT 100",
+                "attendance": "SELECT id,reference,status,created FROM attendance_requests ORDER BY created DESC LIMIT 100",
             }.items():
                 result[key] = [dict(r) for r in c.execute(sql)]
         return JSONResponse(result, headers=NO_CACHE)
@@ -56,4 +56,6 @@ def build_manager_router(registry):
     router.include_router(build_meta_router(registry))
     from fitness.manager_sessions import build_session_router
     router.include_router(build_session_router(registry))
+    from fitness.face_pilot import build_face_admin_router
+    router.include_router(build_face_admin_router(registry))
     return router
