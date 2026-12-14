@@ -98,7 +98,7 @@ async function boot(){
   }else await refresh();
 }
 boot();
-$("start").onclick=start;$("stop").onclick=()=>finish();
+$("start").onclick=()=>{if(presenceEnabled&&!detector)disablePresence();start();};$("stop").onclick=()=>finish();
 window.addEventListener("pagehide",()=>{finish();disablePresence();});
 document.addEventListener("visibilitychange",()=>{if(document.hidden){if(ctx)finish("Atención finalizada al ocultar la pantalla.");disablePresence();}});
 
@@ -129,6 +129,7 @@ function disablePresence(){
   if(camera){camera.getTracks().forEach(t=>t.stop());camera=null;}
   if(detector){detector.close();detector=null;}
   $("camera").srcObject=null;
+  $("camera").hidden=true;
   if(standbyAudio){
     const a=standbyAudio;standbyAudio=null;
     if(a!==ctx)a.close().catch(()=>{});
@@ -137,27 +138,46 @@ function disablePresence(){
   $("presence").textContent="Activar modo recepción";
   $("presenceInfo").textContent="Cámara desactivada";
 }
+function visionDeadline(promise,ms,label){
+  let timer;
+  return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label)),ms);})]).finally(()=>clearTimeout(timer));
+}
 async function enablePresence(){
   if(!paired||ctx||presenceEnabled)return;
   const id=++visionGeneration;
   presenceEnabled=true;
   $("presence").textContent="Desactivar modo recepción";
-  $("presenceInfo").textContent="Iniciando cámara…";
+  let stage="audio";
+  const info=$("presenceInfo");
+  info.textContent="Preparando audio…";
   try{
     standbyAudio=new AudioContext();
-    await standbyAudio.resume();
+    await visionDeadline(standbyAudio.resume(),5000,"audio");
     if(id!==visionGeneration)return;
-    const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:320},height:{ideal:240}},audio:false});
+    stage="permiso de cámara";info.textContent="Esperando permiso de cámara…";
+    const pending=navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:320},height:{ideal:240}},audio:false});
+    pending.then(m=>{if(id!==visionGeneration)m.getTracks().forEach(t=>t.stop());},()=>{});
+    const media=await visionDeadline(pending,15000,"permiso");
     if(id!==visionGeneration){media.getTracks().forEach(t=>t.stop());return;}
     camera=media;
-    const video=$("camera");video.srcObject=camera;await video.play();
-    const {FaceDetector,FilesetResolver}=await import(VISION+"vision_bundle.mjs");
-    const files=await FilesetResolver.forVisionTasks(VISION+"wasm");
+    const video=$("camera");video.hidden=false;video.muted=true;video.srcObject=camera;
+    stage="video";info.textContent="Abriendo imagen de cámara…";
+    await visionDeadline(video.play(),8000,"video");
     if(id!==visionGeneration)return;
-    const local=await FaceDetector.createFromOptions(files,{baseOptions:{modelAssetPath:VISION+"face.tflite"},runningMode:"VIDEO",minDetectionConfidence:.65});
+    stage="biblioteca";info.textContent="Cargando detector local…";
+    const {FaceDetector,FilesetResolver}=await visionDeadline(import(VISION+"vision_bundle.mjs"),12000,"biblioteca");
+    if(id!==visionGeneration)return;
+    stage="WASM";info.textContent="Preparando motor de visión…";
+    const files=await visionDeadline(FilesetResolver.forVisionTasks(VISION+"wasm"),12000,"wasm");
+    if(id!==visionGeneration)return;
+    stage="modelo facial";info.textContent="Cargando modelo facial…";
+    const loading=FaceDetector.createFromOptions(files,{baseOptions:{modelAssetPath:VISION+"face.tflite",delegate:"CPU"},runningMode:"VIDEO",minDetectionConfidence:.65});
+    loading.then(d=>{if(id!==visionGeneration)d.close();},()=>{});
+    const local=await visionDeadline(loading,20000,"modelo");
     if(id!==visionGeneration){local.close();return;}
     detector=local;
-    $("presenceInfo").textContent="Recepción automática activa";
+    $("presenceInfo").textContent="Recepción automática activa · buscando visitante";
+    camera.getVideoTracks().forEach(t=>t.addEventListener("ended",()=>{if(id===visionGeneration){disablePresence();info.textContent="Cámara desconectada. Inicio manual disponible.";}}));
     let previous=-1;
     visionTimer=setInterval(()=>{
       if(id!==visionGeneration||!detector||video.readyState<2||video.currentTime===previous)return;
@@ -169,6 +189,7 @@ async function enablePresence(){
           const b=d.boundingBox;
           return b&&b.width/video.videoWidth>=.15&&Math.abs((b.originX+b.width/2)/video.videoWidth-.5)<=.33;
         });
+        info.textContent=visible?"Visitante detectado":"Recepción automática activa · buscando visitante";
         const action=presenceStep(now,visible,!!ctx);
         if(action==="start"&&paired){start();}
         if(action==="finish")finish("Atención finalizada. Gracias por tu visita.");
@@ -180,7 +201,7 @@ async function enablePresence(){
   }catch{
     if(id!==visionGeneration)return;
     disablePresence();
-    $("presenceInfo").textContent="No se pudo activar la cámara. Usa el inicio manual.";
+    $("presenceInfo").textContent="No se pudo iniciar: "+stage+". Inicio manual disponible.";
   }
 }
 $("presence").onclick=()=>{
