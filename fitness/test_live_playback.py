@@ -43,5 +43,14 @@ assert.equal(vm.runInContext("ready",sandbox),true);
 assert.equal(vm.runInContext("dropTurn",sandbox),true);
 vm.runInContext("clearAudio();play(new ArrayBuffer(12000))",sandbox);
 assert.equal(vm.runInContext("playing.size",sandbox),1);
+assert.equal(vm.runInContext("presenceStep(0,true,false)",sandbox),"");
+assert.equal(vm.runInContext("presenceStep(999,true,false)",sandbox),"");
+assert.equal(vm.runInContext("presenceStep(1000,true,false)",sandbox),"start");
+assert.equal(vm.runInContext("presenceStep(1500,true,false)",sandbox),"");
+assert.equal(vm.runInContext("presenceStep(2000,false,true)",sandbox),"");
+assert.equal(vm.runInContext("presenceStep(5999,false,true)",sandbox),"");
+assert.equal(vm.runInContext("presenceStep(6000,false,true)",sandbox),"finish");
+assert.equal(vm.runInContext("presenceStep(6100,true,false)",sandbox),"");
+assert.equal(vm.runInContext("presenceStep(7100,true,false)",sandbox),"start");
 """
         subprocess.run(["node","-e",js,str(Path(__file__).with_name("live_audio.js"))],check=True,timeout=15)
