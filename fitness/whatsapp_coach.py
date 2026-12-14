@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt
 from fitness.business import BusinessError
 from fitness.coach import Coach
+from fitness.enrollment import normalize
 from fitness.members import today
 from fitness.coach_intents import intent
 from fitness.tenancy import AuthorizationError
@@ -74,6 +75,8 @@ class WhatsAppCoach:
         cmd=raw[3:].strip() if addressed else raw
         normalized=intent(cmd)
         if normalized:cmd=normalized
+        if normalize(cmd) in {"activar recordatorios","acepto recordatorios diarios","acepto recordatorios"}:cmd="RECORDATORIOS ON"
+        if normalize(cmd) in {"stop","cancelar recordatorios","no mas recordatorios","no quiero recordatorios","dejar de recibir recordatorios"}:cmd="PAUSA"
         stamp=int(time.time())
         if body.timestamp<stamp-300 or body.timestamp>stamp+60:
             return {"handled":True,"reply":None,"status":"expired"}
@@ -97,7 +100,7 @@ class WhatsAppCoach:
                     return reply("LUKMI Fitness: código inválido o ya utilizado. Consulta en recepción.")
                 c.execute("UPDATE coach_invites SET used=1 WHERE code_hash=?",(inv["code_hash"],))
                 c.execute("INSERT INTO coach_links(member_id,sender,linked_at) VALUES(?,?,?)",(inv["member_id"],body.sender,datetime.now(timezone.utc).isoformat()))
-                return reply("LUKMI Fitness: número vinculado para consultas del gimnasio. Puedes preguntar por tu membresía, rutinas o beneficios. Los recordatorios requieren autorización aparte. Escribe BAJA para desvincular tu número en el modo exclusivo del gimnasio.")
+                return reply("LUKMI Fitness: número vinculado para consultas del gimnasio. Puedes preguntar por tu membresía, rutinas o beneficios. Si deseas recibir un recordatorio diario de entrenamiento y alimentación, escribe ACTIVAR RECORDATORIOS. Puedes pausarlos cuando quieras. Escribe BAJA para desvincular tu número en el modo exclusivo del gimnasio.")
             if cmd.upper()=="PLANES":
                 rows=c.execute("SELECT name,amount_minor FROM plans WHERE active=1 ORDER BY amount_minor LIMIT 8").fetchall()
                 from fitness.enrollment import price
@@ -108,6 +111,10 @@ class WhatsAppCoach:
                 return reply("Para acompañar tu entrenamiento, prioriza comidas variadas, suficiente agua y descanso. Si necesitas un plan alimentario personalizado, consulta a un nutricionista.")
             member=linked["member_id"]
             day=today().isoformat()
+            if cmd.upper()=="RECORDATORIOS ON":
+                c.execute("""INSERT INTO coach_preferences VALUES(?,1,'08:00','1,2,3,4,5,6,7',?,?)
+                    ON CONFLICT(member_id) DO UPDATE SET enabled=1,updated=excluded.updated,updated_by=excluded.updated_by""",(member,datetime.now(timezone.utc).isoformat(),"whatsapp-explicit-daily-opt-in"))
+                return reply("Aceptaste recibir un recordatorio diario de Athletika Wellness. Puedes escribir PAUSA en cualquier momento para detenerlos. El envío depende de que el servicio esté habilitado.")
             if cmd.upper()=="MEMBRESIA":
                 r=c.execute("SELECT max(ends) FROM membership_periods WHERE member_id=? AND starts<=? AND ends>=?",(member,day,day)).fetchone()[0]
                 return reply("LUKMI Fitness: vigencia registrada hasta "+r+"." if r else "LUKMI Fitness: no tienes un periodo vigente registrado. Consulta en recepción.")
