@@ -114,7 +114,7 @@ class WhatsAppCoach:
             if cmd.upper()=="RECORDATORIOS ON":
                 c.execute("""INSERT INTO coach_preferences VALUES(?,1,'08:00','1,2,3,4,5,6,7',?,?)
                     ON CONFLICT(member_id) DO UPDATE SET enabled=1,updated=excluded.updated,updated_by=excluded.updated_by""",(member,datetime.now(timezone.utc).isoformat(),"whatsapp-explicit-daily-opt-in"))
-                return reply("Aceptaste recibir un recordatorio diario de Athletika Wellness. Puedes escribir PAUSA en cualquier momento para detenerlos. El envío depende de que el servicio esté habilitado.")
+                return reply("Aceptaste recibir un recordatorio diario de Centro Wellness ATLETIKA. Puedes escribir PAUSA en cualquier momento para detenerlos. El envío depende de que el servicio esté habilitado.")
             if cmd.upper()=="MEMBRESIA":
                 r=c.execute("SELECT max(ends) FROM membership_periods WHERE member_id=? AND starts<=? AND ends>=?",(member,day,day)).fetchone()[0]
                 return reply("LUKMI Fitness: vigencia registrada hasta "+r+"." if r else "LUKMI Fitness: no tienes un periodo vigente registrado. Consulta en recepción.")
