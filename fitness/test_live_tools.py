@@ -21,7 +21,7 @@ class LiveToolsTests(unittest.TestCase):
     def test_setup(self):
         s=build_setup("gemini-3.1-flash-live-preview","fitness")["setup"]
         self.assertEqual(s["generationConfig"]["responseModalities"],["AUDIO"])
-        self.assertEqual(len(s["tools"][0]["functionDeclarations"]),2)
+        self.assertEqual(len(s["tools"][0]["functionDeclarations"]),3)
     def test_other_profiles(self):
         for p in ("cinema","banking"):
             self.assertNotIn("tools",build_setup("gemini-3.1-flash-live-preview",p)["setup"])
