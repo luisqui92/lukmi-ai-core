@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from fitness.whatsapp_coach import WhatsAppCoach, RelayInput
 from fitness.tenancy import AuthorizationError
 from fitness.coach_ai import enhance
+from fitness.coach_presentation import present
 
 def private_file(path):
     p=Path(path)
@@ -92,6 +93,7 @@ def build_meta_router(registry):
                     for msg in messages(payload,cfg["phone_id"],dedicated=dedicated):
                         result=svc.receive(msg,dedicated=dedicated)
                         reply=enhance(svc.service,registry.root.parent,msg,result,dedicated=dedicated)
+                        reply=present(svc.service,msg.sender,msg.text,reply,dedicated=dedicated)
                         if reply:send_text(cfg,token,msg.sender,reply)
                 except AuthorizationError:raise HTTPException(503,"Vinculación no disponible") from None
                 except Exception:raise HTTPException(502,"No se completó el procesamiento") from None
