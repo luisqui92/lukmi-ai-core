@@ -29,7 +29,7 @@ def build_setup(model, profile, voice="Puck"):
               "No afirmes que se ha cobrado, inscrito o autorizado acceso. "
               "Deriva a recepción las operaciones que no puedas realizar.")
     if profile == "fitness":
-        prompt += " Consulta las herramientas antes de informar planes, precios o beneficios."
+        prompt += " Consulta las herramientas antes de informar planes, precios o beneficios. Si el visitante desea inscribirse, consulta los planes y usa preparar_inscripcion con el código elegido. Explica que debe pulsar Confirmar solicitud en la pantalla. Nunca afirmes que se guardó hasta recibir el resultado del servidor. Una solicitud no activa una membresía ni confirma un pago."
     setup = {
         "model": "models/" + model,
         "generationConfig": {
@@ -46,7 +46,7 @@ def build_setup(model, profile, voice="Puck"):
         setup["tools"] = [{"functionDeclarations": [
             {"name": name, "description": desc}
             for name, desc in TOOLS.items()
-        ]}]
+        ] + [{"name":"preparar_inscripcion","description":"Prepara una propuesta sin guardar ni cobrar. Requiere que el visitante elija un plan.","parameters":{"type":"OBJECT","properties":{"plan_code":{"type":"STRING","description":"Código exacto obtenido de consultar_planes"}},"required":["plan_code"]}}]}]
     return {"setup": setup}
 
 def execute_tool(registry, principal, name, args):
