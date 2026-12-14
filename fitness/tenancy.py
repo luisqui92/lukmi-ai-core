@@ -7,6 +7,7 @@ import hashlib
 import re
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,14 @@ class TenantRegistry:
                 id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id),
                 role TEXT NOT NULL, digest TEXT NOT NULL UNIQUE,
                 active INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS manager_sessions(
+                digest TEXT PRIMARY KEY, credential_id TEXT NOT NULL REFERENCES credentials(id),
+                expires INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS manager_access(
+                digest TEXT PRIMARY KEY, session_digest TEXT NOT NULL REFERENCES manager_sessions(digest) ON DELETE CASCADE,
+                expires INTEGER NOT NULL
             );
             """)
         self.db.chmod(0o600)
@@ -83,6 +92,18 @@ class TenantRegistry:
         return credential_id, token
 
     def authenticate(self, token, profile, role):
+        if isinstance(token,str) and token.startswith("ms_"):
+            if profile!="fitness" or role!="admin" or not re.fullmatch(r"ms_[A-Za-z0-9_-]{43}",token):
+                raise AuthorizationError("No autorizado")
+            with self.connection() as c:
+                stamp=int(time.time())
+                r=c.execute("""SELECT t.id AS tenant_id,t.profile,k.role,k.id AS credential_id
+                    FROM manager_access a JOIN manager_sessions s ON a.session_digest=s.digest
+                    JOIN credentials k ON s.credential_id=k.id JOIN tenants t ON k.tenant_id=t.id
+                    WHERE a.digest=? AND a.expires>? AND s.expires>? AND k.active=1 AND t.active=1
+                    AND t.profile='fitness' AND k.role='admin'""",(self.digest(token),stamp,stamp)).fetchone()
+            if not r:raise AuthorizationError("No autorizado")
+            return Principal(**dict(r))
         if (not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token)
             or profile not in PROFILES or role not in ROLES):
             raise AuthorizationError("No autorizado")
