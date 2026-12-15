@@ -11,20 +11,21 @@ HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}
 class Visual(BaseModel):
     mode:Literal["idle","listening","speaking"]
     energy:float=Field(ge=0,le=1,allow_inf_nan=False)
+    look:float=Field(default=0,ge=-1,le=1,allow_inf_nan=False)
 def build_stage_router(pairings):
     router=APIRouter()
-    latest={"mode":"idle","energy":0.0}
+    latest={"mode":"idle","energy":0.0,"look":0.0}
     updated=0.0
     @router.get("/live/chango-stage")
     def read():
-        return JSONResponse(latest if time.monotonic()-updated<3 else {"mode":"idle","energy":0.0},headers=HEADERS)
+        return JSONResponse(latest if time.monotonic()-updated<3 else {"mode":"idle","energy":0.0,"look":0.0},headers=HEADERS)
     @router.post("/live/chango-stage")
     def write(body:Visual,request:Request):
         nonlocal updated
         if request.headers.get("origin")!="https://lukmi.chatgo.ia.bo":raise HTTPException(403)
         try:pairings.resolve(request.cookies.get(COOKIE))
         except AuthorizationError:raise HTTPException(401) from None
-        latest.update(mode=body.mode,energy=body.energy if body.mode=="speaking" else 0.0)
+        latest.update(mode=body.mode,energy=body.energy if body.mode=="speaking" else 0.0,look=body.look)
         updated=time.monotonic()
         return JSONResponse({"ok":True},headers=HEADERS)
     @router.get("/live/chango-screen/")
