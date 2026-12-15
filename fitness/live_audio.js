@@ -1,8 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const CHANGO=document.body.dataset.profile==="chango";
-let closingTurn=false,closedTurn=false,closeDrain=null;
-function endChangoIfReady(){if(CHANGO&&closingTurn&&closedTurn&&!playing.size){clearTimeout(closeDrain);closeDrain=setTimeout(()=>finish("¡Gracias! Que pase la siguiente persona."),250);}}
+let closingTurn=false,closedTurn=false,closeDrain=null,finalNotice=false;
+function endChangoIfReady(){if(CHANGO&&finalNotice&&!playing.size){clearTimeout(closeDrain);closeDrain=setTimeout(()=>finish("¡Gracias! Que pase la siguiente persona."),250);}}
 let paired=false;
 let standbyAudio=null, micInput=null, micMute=null;
 const workletLoaded=new WeakSet();
@@ -15,7 +15,7 @@ function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch
 let enrollmentNonce=null,enrollmentTimer=null;
 function hideEnrollment(){clearTimeout(enrollmentTimer);enrollmentNonce=null;$("enrollment").hidden=true;}
 function finish(text="Atención finalizada"){
-  closingTurn=false;closedTurn=false;clearTimeout(closeDrain);
+  closingTurn=false;closedTurn=false;finalNotice=false;clearTimeout(closeDrain);
   hideEnrollment();
   generation++;ready=false;clearTimeout(timer);clearAudio();
   const w=socket;socket=null;
@@ -83,19 +83,19 @@ async function start(){
       }
       if(d.type==="ready"){ready=true;state("Escuchando","listening");}
       if(d.type==="interrupt"){clearAudio();state("Escuchando","listening");}
-      if(d.type==="closing"&&CHANGO){closingTurn=true;closedTurn=false;clearAudio();state("Despidiéndome…","speaking");}
-      if(d.type==="turn"){dropTurn=false;if(CHANGO&&closingTurn){closedTurn=true;endChangoIfReady();}}
-      if(d.type==="finish")finish("Tiempo de atención finalizado.");
+      if(d.type==="closing"&&CHANGO){closingTurn=true;closedTurn=false;state("Cerrando conversación…",playing.size?"speaking":"listening");}
+      if(d.type==="turn"){dropTurn=false;if(CHANGO&&closingTurn)closedTurn=true;}
+      if(d.type==="finish"){if(CHANGO){closingTurn=true;finalNotice=true;endChangoIfReady();}else finish("Tiempo de atención finalizado.");}
       if(d.type==="error")finish(d.message||"Error de conexión");
     };
     w.onerror=()=>{if(id===generation)finish("No se pudo conectar con la voz Live.");};
-    w.onclose=()=>{if(id===generation){finish(ready?"Atención finalizada":"Conexión rechazada o no disponible.");refresh(false);}};
+    w.onclose=()=>{if(id===generation){if(CHANGO&&finalNotice){endChangoIfReady();return;}finish(ready?"Atención finalizada":"Conexión rechazada o no disponible.");refresh(false);}};
     worklet.port.onmessage=e=>{
       if(id!==generation||!ready||w.readyState!==1||closingTurn)return;
       if(w.bufferedAmount>64000){finish("Conexión lenta. Vuelve a iniciar.");return;}
       w.send(e.data);
     };
-    timer=setTimeout(()=>{if(id===generation)finish("Tiempo de atención finalizado.");},CHANGO?80000:120000);
+    timer=setTimeout(()=>{if(id===generation)finish("Tiempo de atención finalizado.");},CHANGO?175000:120000);
   }catch{if(id===generation)finish("No se pudo iniciar el micrófono o el audio.");}
 }
 async function refresh(show=true){
@@ -140,7 +140,7 @@ function presenceStep(now,visible,busy){
   }else{
     seenSince=null;
     if(absentSince===null)absentSince=now;
-    if(now-absentSince>=4000){
+    if(now-absentSince>=(CHANGO?7000:4000)){
       latched=false;
       if(busy)return "finish";
     }
@@ -159,6 +159,7 @@ function disablePresence(){
     if(a!==ctx)a.close().catch(()=>{});
   }
   seenSince=null;absentSince=null;latched=false;
+  if(CHANGO)window.changoLook=0;
   $("presence").textContent="Activar modo recepción";
   $("presenceInfo").textContent="Cámara desactivada";
 }
@@ -216,7 +217,8 @@ async function enablePresence(){
         info.textContent=visible?"Visitante detectado":"Recepción automática activa · buscando visitante";
         const action=presenceStep(now,visible,!!ctx);
         if(action==="start"&&paired){start();}
-        if(action==="finish")finish("Atención finalizada. Gracias por tu visita.");
+        if(CHANGO){const centered=faces.filter(d=>d.boundingBox&&d.boundingBox.width/video.videoWidth>=.15).sort((a,b)=>b.boundingBox.width-a.boundingBox.width)[0];const b=centered&&centered.boundingBox;window.changoLook=b?Math.max(-1,Math.min(1,1-2*(b.originX+b.width/2)/video.videoWidth)):0;}
+        if(action==="finish"&&!(CHANGO&&closingTurn&&playing.size))finish("Atención finalizada. Gracias por tu visita.");
       }catch{
         disablePresence();
         $("presenceInfo").textContent="Detector no disponible. Usa el inicio manual.";
