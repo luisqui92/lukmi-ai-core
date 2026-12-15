@@ -24,7 +24,7 @@ window.changoShapes=function(pcm,rate){
  const screen=document.body.dataset.profile==="chango-screen";
  const mouth=document.getElementById("mouth"),character=document.querySelector(".character"),mark=document.querySelector(".mark");
  const endpoint=screen?"../chango-stage":"chango-stage";
- let level=0,round=0,look=0,targetLook=0,mode="idle",pending=false,frames=[],offset=null,best=Infinity,lastGood=0;
+ let level=0,round=0,look=0,targetLook=0,mode="idle",pending=false,frames=[],offset=null,best=Infinity,lastGood=0,gesture="none",gestureStart=0,idleAt=0,idleLean=0,idleUntil=0;
  function clock(data,t0,t1){
   if(!Number.isFinite(data.server_ms))return;
   const rtt=t1-t0,sample=data.server_ms-(t0+t1)/2;
@@ -47,8 +47,13 @@ window.changoShapes=function(pcm,rate){
    const width=64-level*3-round*22,left=164-width,right=164+width;
    const top=228-level*5,bottom=228+level*66;
    mouth.setAttribute("d","M"+left.toFixed(2)+" 252 Q164 "+top.toFixed(2)+" "+right.toFixed(2)+" 252 Q164 "+bottom.toFixed(2)+" "+left.toFixed(2)+" 252 Z");
-   character.style.transform="translateX("+(look*7).toFixed(2)+"vw) rotate("+(look*2.8).toFixed(2)+"deg)";
-   mark.style.transform="scale("+(1+Math.sin(now/1500)*.008+level*.012).toFixed(4)+")";
+   if(now>=idleAt){idleAt=now+4500+Math.random()*5500;idleUntil=now+1400;idleLean=(Math.random()-.5)*4;}
+   const idle=mode==="idle"&&now<idleUntil?Math.sin((idleUntil-now)/1400*Math.PI)*idleLean:0;
+   const age=now-gestureStart,beat=gesture!=="none"&&age<1800?Math.sin(age/1800*Math.PI):0;
+   const tilt=gesture==="think"?-5*beat:gesture==="surprise"?3*beat:gesture==="joy"?Math.sin(age/125)*2.4*beat:0;
+   const bump=gesture==="joy"?.045*beat:gesture==="surprise"?.065*beat:0;
+   character.style.transform="translateX("+(look*7).toFixed(2)+"vw) rotate("+(look*2.8+idle+tilt).toFixed(2)+"deg)";
+   mark.style.transform="scale("+(1+Math.sin(now/1500)*.008+level*.012+bump).toFixed(4)+")";
    requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
@@ -60,13 +65,13 @@ window.changoShapes=function(pcm,rate){
    if(screen){
     const r=await fetch(endpoint,{cache:"no-store",credentials:"omit"});
     if(!r.ok)throw Error();
-    const d=await r.json();clock(d,t0,performance.now());mode=d.mode;targetLook=d.look||0;frames=Array.isArray(d.frames)?d.frames:[];document.body.dataset.state=mode;
+    const d=await r.json();clock(d,t0,performance.now());mode=d.mode;const g=d.gesture||"none";if(g!==gesture){gesture=g;gestureStart=performance.now();}targetLook=d.look||0;frames=Array.isArray(d.frames)?d.frames:[];document.body.dataset.state=mode;
    }else{
     mode=document.body.dataset.state||"idle";
     if(!["idle","listening","speaking"].includes(mode))mode="idle";
     if(typeof paired!=="undefined"&&paired&&!document.hidden){
       const timeline=offset!==null&&mode==="speaking"&&window.changoTimeline?window.changoTimeline(offset):[];
-      const r=await fetch(endpoint,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode,energy:0,look:window.changoLook||0,frames:timeline})});
+      const r=await fetch(endpoint,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode,energy:0,look:window.changoLook||0,gesture:typeof showGestureUntil!=="undefined"&&performance.now()<showGestureUntil?showGesture:"none",frames:timeline})});
       if(!r.ok)throw Error();
       clock(await r.json(),t0,performance.now());
     }
