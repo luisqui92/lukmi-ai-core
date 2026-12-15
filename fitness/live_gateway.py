@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, Response, JSONResponse
 from fitness.tenancy import AuthorizationError
 from fitness.live_tools import build_setup, execute_tool
 from fitness.live_enrollment import LiveEnrollment
+from fitness.chango_show import ShuffleBag,DYNAMICS,INVITATIONS
 
 from fitness.live_pairing import Pairings, COOKIE, PATH, TTL
 from pydantic import BaseModel, Field
@@ -57,12 +58,13 @@ class Budget:
 def valid_audio(data):
     return isinstance(data,bytes) and 0<len(data)<=12800 and len(data)%2==0
 
-def chango_greeting(group=False):
+def chango_greeting(group=False,dynamic=None):
+    choice=" Dinámica elegida para este turno: "+dynamic+" No repitas otra dinámica; si no le interesa, charla brevemente." if dynamic else ""
     if group:
-        return "Hay varias personas participando. Saluda naturalmente: ¡Hola! ¿Cómo están? Soy Chan’Go. Invítalos a resolver juntos una adivinanza; usa ustedes y plurales. No preguntes todos sus nombres, no menciones creadores salvo que pregunten."
-    return "Empieza naturalmente: ¡Hola! ¿Cómo estás? Soy Chan’Go. Pregunta cómo quiere que le llames. No menciones tus creadores ni el proyecto salvo que te pregunten."
+        return "Hay varias personas participando. Saluda naturalmente: ¡Hola! ¿Cómo están? Soy Chan’Go. Invítalos a participar juntos; usa ustedes y plurales. No preguntes todos sus nombres, no menciones creadores salvo que pregunten."+choice
+    return "Empieza naturalmente: ¡Hola! ¿Cómo estás? Soy Chan’Go. Pregunta cómo quiere que le llames. No menciones tus creadores ni el proyecto salvo que te pregunten."+choice
 
-async def relay(browser, gemini, registry, principal, profile="fitness", group=False):
+async def relay(browser, gemini, registry, principal, profile="fitness", group=False, dynamic=None):
     chango=profile=="chango"
     closing=asyncio.Event()
     turn_boundary=asyncio.Event()
@@ -72,7 +74,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness", group=F
     async def event(kind, **extra):
         await browser.send_json({"type":kind,**extra})
     await event("ready")
-    await gemini.send(json.dumps({"realtimeInput":{"text":chango_greeting(group) if chango else "Inicia la atención con un saludo breve."}}))
+    await gemini.send(json.dumps({"realtimeInput":{"text":chango_greeting(group,dynamic) if chango else "Inicia la atención con un saludo breve."}}))
     async def upload():
         nonlocal group
         last_audience=0.0
@@ -99,7 +101,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness", group=F
                     last_audience=now
                     audience_changes+=1
                     context="Ahora participan varias personas: usa ustedes y plurales" if group else "Ahora participa una persona: usa el singular"
-                    await gemini.send(json.dumps({"realtimeInput":{"text":context+". Es un ajuste de contexto, no una pregunta. No saludes de nuevo ni inicies otro tema. Mantén la adivinanza actual y permite responder; si estás esperando una respuesta, no reveles la solución."}}))
+                    await gemini.send(json.dumps({"realtimeInput":{"text":context+". Es un ajuste de contexto, no una pregunta. No saludes de nuevo ni inicies otro tema. Mantén la dinámica actual y permite responder; si estás esperando una respuesta, no reveles la solución."}}))
                     continue
                 if not isinstance(command,dict) or set(command)!={"type","nonce"} or command["type"] not in ("enroll_confirm","enroll_cancel") or not isinstance(command["nonce"],str):
                     raise ValueError("Mensaje inválido")
@@ -126,8 +128,13 @@ async def relay(browser, gemini, registry, principal, profile="fitness", group=F
                     results=[]
                     for fc in calls:
                         count+=1
-                        if count>4:raise ValueError("Límite de herramientas")
-                        if fc.get("name")!="cerrar_turno_chango" or fc.get("args",{})!={}:raise ValueError("Herramienta no autorizada")
+                        if count>8:raise ValueError("Límite de herramientas")
+                        name,args=fc.get("name"),fc.get("args",{})
+                        if name=="gesto_chango" and isinstance(args,dict) and set(args)=={"gesture"} and args["gesture"] in ("joy","surprise","think"):
+                            if not closing.is_set():await event("expression",gesture=args["gesture"])
+                            results.append({"id":fc["id"],"name":name,"response":{"ok":True}})
+                            continue
+                        if name!="cerrar_turno_chango" or args!={}:raise ValueError("Herramienta no autorizada")
                         if not closing.is_set():
                             closing.set()
                             await event("closing")
@@ -203,6 +210,11 @@ def build_live_router(registry):
     router=APIRouter()
     budget=Budget()
     chango_budget=Budget(40)
+    invitation_budget=Budget(16)
+    dynamics=ShuffleBag(DYNAMICS)
+    invitations=ShuffleBag(INVITATIONS)
+    invitation_cache={}
+    invitation_lock=asyncio.Lock()
     pairings=Pairings(registry)
     from fitness.chango_stage import build_stage_router
     router.include_router(build_stage_router(pairings))
@@ -255,6 +267,58 @@ def build_live_router(registry):
     @router.get("/live/worklet.js")
     def worklet():
         return Response(Path(__file__).with_name("live_worklet.js").read_text(),media_type="application/javascript",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+    async def invite(browser):
+        # Same Gemini voice. Cache only generic promotional audio, never visitor speech.
+        phrase=invitations.take()
+        async def prepare():
+            async with invitation_lock:
+                if phrase in invitation_cache:return invitation_cache[phrase]
+                if not invitation_budget.acquire(time.monotonic()):raise ValueError("Límite de invitaciones")
+                try:
+                    url,setup=await asyncio.to_thread(config,registry,"chango")
+                    setup["setup"].pop("tools",None)
+                    setup["setup"]["systemInstruction"]={"parts":[{"text":"Eres Chan’Go. Pronuncia exactamente la frase indicada, con voz alegre natural en español latinoamericano. Solo esa frase, sin añadir nada."}]}
+                    from websockets.asyncio.client import connect
+                    parts=[]
+                    total=0
+                    async with asyncio.timeout(22):
+                        async with connect(url,open_timeout=8,close_timeout=2,max_size=2000000,max_queue=8) as gemini:
+                            await gemini.send(json.dumps(setup))
+                            first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=10))
+                            if "setupComplete" not in first:raise ValueError("Configuración rechazada")
+                            await gemini.send(json.dumps({"realtimeInput":{"text":phrase}}))
+                            async for raw in gemini:
+                                data=json.loads(raw)
+                                if data.get("goAway") or data.get("toolCall"):raise ValueError("Invitación no disponible")
+                                content=data.get("serverContent",{})
+                                for part in content.get("modelTurn",{}).get("parts",[]):
+                                    inline=part.get("inlineData",{})
+                                    mime=inline.get("mimeType","")
+                                    if mime.startswith("audio/pcm"):
+                                        if "rate=" in mime and "rate=24000" not in mime:raise ValueError("Audio inválido")
+                                        pcm=base64.b64decode(inline["data"],validate=True)
+                                        total+=len(pcm)
+                                        if len(pcm)%2 or total>48000*10:raise ValueError("Invitación larga")
+                                        parts.append(pcm)
+                                if content.get("turnComplete"):break
+                    if not parts:raise ValueError("Sin audio")
+                    # At most 8 phrases × 10 seconds PCM in memory.
+                    invitation_cache[phrase]=tuple(parts)
+                    return invitation_cache[phrase]
+                finally:invitation_budget.release()
+        task=asyncio.create_task(prepare())
+        disconnected=asyncio.create_task(browser.receive())
+        try:
+            done,_=await asyncio.wait((task,disconnected),return_when=asyncio.FIRST_COMPLETED)
+            if disconnected in done:return
+            parts=task.result()
+            await browser.send_json({"type":"ready"})
+            for pcm in parts:await browser.send_bytes(pcm)
+            await browser.send_json({"type":"finish"})
+        finally:
+            for pending in (task,disconnected):pending.cancel()
+            await asyncio.gather(task,disconnected,return_exceptions=True)
+
     @router.websocket("/live/ws")
     async def live(browser:WebSocket):
         if browser.headers.get("origin")!=ORIGIN:
@@ -276,6 +340,10 @@ def build_live_router(registry):
                 if not isinstance(msg,dict) or set(msg)!={"token"}:
                     raise ValueError("Autenticación inválida")
                 principal=await asyncio.to_thread(registry.authenticate,msg["token"],"fitness","device")
+            if profile=="chango" and browser.query_params.get("mode")=="invite":
+                await invite(browser)
+                await browser.close()
+                return
             url,setup=await asyncio.to_thread(config,registry,profile)
             acquired=selected_budget.acquire(time.monotonic())
             if not acquired:
@@ -289,7 +357,7 @@ def build_live_router(registry):
                     first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=12))
                     if "setupComplete" not in first:
                         raise ValueError("Configuración rechazada")
-                    await relay(browser,gemini,registry,principal,profile,group=profile=="chango" and browser.query_params.get("group")=="1")
+                    await relay(browser,gemini,registry,principal,profile,group=profile=="chango" and browser.query_params.get("group")=="1",dynamic=dynamics.take() if profile=="chango" else None)
             await browser.close()
         except WebSocketDisconnect:
             pass
