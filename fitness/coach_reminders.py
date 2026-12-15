@@ -37,12 +37,13 @@ def send_template(cfg,token,phone,name,language):
         result=json.loads(response.read(65536))
     if not result.get("messages"):raise ValueError("No aceptado")
 
-def run(service,config,send,*,at=None,apply=False):
+def run(service,config,send,*,at=None,apply=False,ignore_schedule=False):
     local=(at or datetime.now(timezone.utc)).astimezone(LOCAL)
     day=local.date().isoformat()
     minute=local.hour*60+local.minute
     mode=config.get("mode","pilot")
     if mode not in ("pilot","all"):raise ValueError("Modo inválido")
+    if ignore_schedule and mode!="pilot":raise ValueError("Prueba inmediata solo en modo piloto")
     cap=config.get("max_daily",1)
     if type(cap) is not int or not 1<=cap<=100:raise ValueError("Límite inválido")
     language=config.get("language","es")
@@ -63,9 +64,9 @@ def run(service,config,send,*,at=None,apply=False):
     counts={"eligible":0,"accepted":0,"uncertain":0,"skipped":0}
     for row in rows:
         if mode=="pilot" and row["reference"]!="DEMO001":continue
-        if str(local.isoweekday()) not in row["weekdays"].split(","):continue
+        if not ignore_schedule and str(local.isoweekday()) not in row["weekdays"].split(","):continue
         h,m=map(int,row["reminder_time"].split(":"))
-        if not 0<=minute-(h*60+m)<60:continue
+        if not ignore_schedule and not 0<=minute-(h*60+m)<60:continue
         counts["eligible"]+=1
         if not apply or config.get("enabled") is not True:continue
         with service.connection() as c:
