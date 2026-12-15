@@ -32,3 +32,34 @@ class ChangoTests(unittest.TestCase):
         for phrase in ("prueba técnica","plaza de comidas","pagos por QR","micros","trámites","recargas de crédito","objetivos futuros","no recibas pedidos ni cobros reales"):
             self.assertIn(phrase,prompt)
         self.assertNotIn("plaza de comidas",build_setup("gemini-test","fitness")["setup"]["systemInstruction"]["parts"][0]["text"])
+
+    def test_presence_rearms_between_visitors(self):
+        import shutil, subprocess
+        from pathlib import Path
+        node=shutil.which("node")
+        if not node:self.skipTest("Node.js no disponible")
+        js=Path(__file__).with_name("live_audio.js").read_text()
+        step=js[js.index("function presenceStep("):js.index("function disablePresence(")]
+        program="""
+const assert=require('node:assert/strict');
+let CHANGO=true, seenSince=null, absentSince=null, latched=false;
+"""+step+"""
+assert.equal(presenceStep(0,true,false),"");
+assert.equal(presenceStep(1000,true,false),"start");
+assert.equal(presenceStep(1500,true,true),"");
+assert.equal(presenceStep(60000,true,false),"");
+assert.equal(presenceStep(60250,false,false),"");
+assert.equal(presenceStep(61000,false,false),"");
+assert.equal(presenceStep(62000,true,false),"");
+assert.equal(presenceStep(63000,true,false),"start");
+assert.equal(presenceStep(63250,false,true),"");
+assert.equal(presenceStep(65000,false,true),"");
+assert.equal(presenceStep(70250,false,true),"finish");
+CHANGO=false; seenSince=null; absentSince=null; latched=true;
+assert.equal(presenceStep(0,false,false),"");
+assert.equal(presenceStep(1500,false,false),"");
+assert.equal(latched,true);
+assert.equal(presenceStep(4000,false,false),"");
+assert.equal(latched,false);
+"""
+        subprocess.run([node,"-e",program],check=True,capture_output=True,text=True,timeout=10)
