@@ -60,6 +60,8 @@ def valid_audio(data):
 async def relay(browser, gemini, registry, principal, profile="fitness"):
     chango=profile=="chango"
     closing=asyncio.Event()
+    turn_boundary=asyncio.Event()
+    farewell_done=asyncio.Event()
     enrollment=None if chango else LiveEnrollment(registry,principal)
     enrollment_lock=asyncio.Lock()
     async def event(kind, **extra):
@@ -91,7 +93,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness"):
             if not valid_audio(audio):
                 raise ValueError("Trama inválida")
             total+=len(audio)
-            if total>MAX_BYTES or total>32000*(time.monotonic()-started+2):
+            if total>(32000*150 if chango else MAX_BYTES) or total>32000*(time.monotonic()-started+2):
                 raise ValueError("Límite de audio")
             if closing.is_set():continue
             await gemini.send(json.dumps({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":base64.b64encode(audio).decode("ascii")}}}))
@@ -101,7 +103,18 @@ async def relay(browser, gemini, registry, principal, profile="fitness"):
             data=json.loads(raw)
             calls=data.get("toolCall",{}).get("functionCalls",[])
             if calls:
-                if chango:raise ValueError("Herramientas no autorizadas")
+                if chango:
+                    results=[]
+                    for fc in calls:
+                        count+=1
+                        if count>4:raise ValueError("Límite de herramientas")
+                        if fc.get("name")!="cerrar_turno_chango" or fc.get("args",{})!={}:raise ValueError("Herramienta no autorizada")
+                        if not closing.is_set():
+                            closing.set()
+                            await event("closing")
+                        results.append({"id":fc["id"],"name":fc["name"],"response":{"ok":True,"instruction":"Ahora pronuncia la respuesta de la adivinanza si falta, celebra y despídete brevemente. No hagas otra pregunta."}})
+                    await gemini.send(json.dumps({"toolResponse":{"functionResponses":results}}))
+                    continue
                 results=[]
                 for fc in calls:
                     count+=1
@@ -133,18 +146,30 @@ async def relay(browser, gemini, registry, principal, profile="fitness"):
                         raise ValueError("Audio de salida inválido")
                     await browser.send_bytes(audio)
             if content.get("turnComplete"):
+                turn_boundary.set()
                 await event("turn")
+                if chango and closing.is_set():
+                    farewell_done.set()
     async def authorization():
         while True:
             await asyncio.sleep(5)
             await asyncio.to_thread(registry.fitness_service,principal)
     async def farewell():
-        await asyncio.sleep(50)
-        closing.set()
-        await event("closing")
-        await gemini.send(json.dumps({"realtimeInput":{"text":"Turno terminado. Despídete en una frase breve y amable, agradece la visita e invita a pasar a la siguiente persona. No hagas preguntas."}}))
-        await asyncio.sleep(15)
+        try:
+            await asyncio.wait_for(farewell_done.wait(),timeout=100)
+        except TimeoutError:
+            if not closing.is_set():
+                turn_boundary.clear()
+                try: await asyncio.wait_for(turn_boundary.wait(),timeout=8)
+                except TimeoutError: pass
+                if not closing.is_set():
+                    closing.set()
+                    await event("closing")
+                    await gemini.send(json.dumps({"realtimeInput":{"text":"Debemos dar paso a otra persona. Si hay una adivinanza pendiente, di su solución de forma amable. Agradece y despídete, sin iniciar otra pregunta."}}))
+            try: await asyncio.wait_for(farewell_done.wait(),timeout=25)
+            except TimeoutError: pass
         await event("finish")
+        await asyncio.sleep(15)
     tasks=[asyncio.create_task(f()) for f in ((upload,download,authorization,farewell) if chango else (upload,download,authorization))]
     try:
         done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
@@ -239,7 +264,7 @@ def build_live_router(registry):
                 await browser.close(code=1013)
                 return
             from websockets.asyncio.client import connect
-            async with asyncio.timeout(85 if profile=="chango" else MAX_SECONDS):
+            async with asyncio.timeout(160 if profile=="chango" else MAX_SECONDS):
                 async with connect(url,open_timeout=10,close_timeout=2,max_size=2000000,max_queue=8) as gemini:
                     await gemini.send(json.dumps(setup))
                     first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=12))
