@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request, HTTPException
 from fastapi.responses import HTMLResponse, Response, JSONResponse
 from fitness.tenancy import AuthorizationError
-from fitness.live_tools import build_setup, execute_tool
+from fitness.live_tools import build_setup, execute_tool, CHANGO_ACCENT
 from fitness.live_enrollment import LiveEnrollment
 from fitness.chango_show import ShuffleBag,DYNAMICS,INVITATIONS
 
@@ -277,7 +277,7 @@ def build_live_router(registry):
                 try:
                     url,setup=await asyncio.to_thread(config,registry,"chango")
                     setup["setup"].pop("tools",None)
-                    setup["setup"]["systemInstruction"]={"parts":[{"text":"Eres Chan’Go. Pronuncia exactamente la frase indicada, con voz alegre natural en español latinoamericano. Solo esa frase, sin añadir nada."}]}
+                    setup["setup"]["systemInstruction"]={"parts":[{"text":CHANGO_ACCENT+"Eres Chan’Go. Pronuncia exactamente la frase indicada, sin añadir nada."}]}
                     from websockets.asyncio.client import connect
                     parts=[]
                     total=0
