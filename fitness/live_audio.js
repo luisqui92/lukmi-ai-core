@@ -11,9 +11,11 @@ const workletLoaded=new WeakSet();
 let ctx=null, stream=null, socket=null, worklet=null, ready=false, generation=0, next=0, playing=new Set(), timer=null;
 function state(text,mode="idle"){$("status").textContent=text;document.body.dataset.state=mode;}
 let changoAnalyser=null;
+let changoFrames=[];
+const CHANGO_LEAD=.55;
 let dropTurn=false;
 const MAX_QUEUED_AUDIO=45;
-function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch{}}playing.clear();next=ctx?ctx.currentTime:0;dropTurn=false;}
+function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch{}}playing.clear();changoFrames=[];next=ctx?ctx.currentTime:0;dropTurn=false;}
 let enrollmentNonce=null,enrollmentTimer=null;
 function hideEnrollment(){clearTimeout(enrollmentTimer);enrollmentNonce=null;$("enrollment").hidden=true;}
 function finish(text="Atención finalizada"){
@@ -40,7 +42,15 @@ function play(bytes){
   const source=ctx.createBufferSource();source.buffer=b;
   if(CHANGO){if(!changoAnalyser){changoAnalyser=ctx.createAnalyser();changoAnalyser.fftSize=256;changoAnalyser.connect(ctx.destination);}source.connect(changoAnalyser);}else source.connect(ctx.destination);
   playing.add(source);source.onended=()=>{if(!playing.delete(source))return;if(!playing.size&&ready&&!closingTurn)state("Escuchando","listening");endChangoIfReady();};
-  next=Math.max(next,ctx.currentTime+.035);source.start(next);next+=b.duration;state("Hablando","speaking");
+  if(CHANGO){
+    // Buffer the first sound briefly so visual frames can travel to the LED before playback.
+    if(next<ctx.currentTime+.025)next=ctx.currentTime+CHANGO_LEAD;
+    changoFrames=changoFrames.filter(x=>x.at>=ctx.currentTime-.3);
+    for(const shape of window.changoShapes(ch,24000)){
+      changoFrames.push({at:next+shape.offset,a:shape.a,r:shape.r});
+    }
+  }else next=Math.max(next,ctx.currentTime+.035);
+  source.start(next);next+=b.duration;state("Hablando","speaking");
 }
 async function start(){
   if(ctx)return;
@@ -263,3 +273,20 @@ if(CHANGO){
 }
 
 if(CHANGO){window.changoMeter=()=>{if(!changoAnalyser||!playing.size)return 0;const data=new Float32Array(changoAnalyser.fftSize);changoAnalyser.getFloatTimeDomainData(data);return Math.min(1,Math.sqrt(data.reduce((sum,x)=>sum+x*x,0)/data.length)*5);};}
+
+if(CHANGO){
+  // Only geometry and scheduling metadata leave the tablet; never PCM.
+  window.changoTimeline=(clockOffset)=>{
+    if(!ctx||!playing.size)return [];
+    const now=performance.now(), current=ctx.currentTime;
+    let mapAt=t=>now+(t-current+Math.min(.25,ctx.outputLatency||ctx.baseLatency||0))*1000;
+    if(ctx.getOutputTimestamp){
+      const stamp=ctx.getOutputTimestamp();
+      if(stamp&&stamp.performanceTime>0&&Number.isFinite(stamp.contextTime)&&Math.abs(now-stamp.performanceTime)<1500)
+        mapAt=t=>stamp.performanceTime+(t-stamp.contextTime)*1000;
+    }
+    changoFrames=changoFrames.filter(x=>x.at>=current-.35);
+    return changoFrames.map(x=>({t:Math.round(mapAt(x.at)+clockOffset),a:x.a,r:x.r}))
+      .filter(x=>x.t>=now+clockOffset-100&&x.t<=now+clockOffset+950).slice(0,60);
+  };
+}
