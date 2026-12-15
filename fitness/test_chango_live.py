@@ -3,7 +3,7 @@ from fitness.live_tools import build_setup
 class ChangoTests(unittest.TestCase):
     def test_separate_profile(self):
         x=build_setup("gemini-test","chango")["setup"]
-        self.assertEqual([d["name"] for group in x["tools"] for d in group["functionDeclarations"]],["cerrar_turno_chango"])
+        self.assertEqual([d["name"] for group in x["tools"] for d in group["functionDeclarations"]],["cerrar_turno_chango","gesto_chango"])
         prompt=x["systemInstruction"]["parts"][0]["text"]
         for s in ("Chan’Go","Luis Quiroga","adivinanza","despídete"):self.assertIn(s,prompt)
         self.assertIn("tools",build_setup("gemini-test","fitness")["setup"])
@@ -63,3 +63,20 @@ assert.equal(presenceStep(4000,false,false),"");
 assert.equal(latched,false);
 """
         subprocess.run([node,"-e",program],check=True,capture_output=True,text=True,timeout=10)
+
+    def test_shuffle_bag(self):
+        from fitness.chango_show import ShuffleBag,DYNAMICS,INVITATIONS
+        for values in (DYNAMICS,INVITATIONS):
+            bag=ShuffleBag(values)
+            last=None
+            for _ in range(12):
+                group=[bag.take() for _ in values]
+                self.assertEqual(set(group),set(values))
+                self.assertNotEqual(group[0],last)
+                last=group[-1]
+
+    def test_show_gesture_validation(self):
+        from fitness.chango_stage import Visual
+        from pydantic import ValidationError
+        self.assertEqual(Visual(mode="speaking",energy=0,gesture="joy").gesture,"joy")
+        with self.assertRaises(ValidationError):Visual(mode="idle",energy=0,gesture="other")
