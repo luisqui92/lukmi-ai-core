@@ -144,7 +144,13 @@ const VISION="/lukmi-ai/v1/client/vision-assets/";
 let visionGeneration=0, camera=null, detector=null, visionTimer=null, presenceEnabled=false;
 let seenSince=null, absentSince=null, latched=false;
 function presenceStep(now,visible,busy){
+  const absenceMs=CHANGO?(busy?7000:1500):4000;
+  // Check the elapsed gap before clearing it on the first returning frame.
   if(visible){
+    if(CHANGO&&!busy&&absentSince!==null&&now-absentSince>=absenceMs){
+      latched=false;
+      seenSince=null;
+    }
     absentSince=null;
     if(seenSince===null)seenSince=now;
     if(busy)latched=true;
@@ -152,7 +158,7 @@ function presenceStep(now,visible,busy){
   }else{
     seenSince=null;
     if(absentSince===null)absentSince=now;
-    if(now-absentSince>=(CHANGO?7000:4000)){
+    if(now-absentSince>=absenceMs){
       latched=false;
       if(busy)return "finish";
     }
@@ -239,6 +245,11 @@ async function enablePresence(){
           syncAudience(now);
         }
         const action=presenceStep(now,visible,!!ctx);
+        if(CHANGO&&!ctx&&latched){
+          info.textContent=visible?"Turno terminado · deja libre la zona o pulsa Siguiente":"Preparando siguiente turno…";
+        }else if(CHANGO&&!ctx&&!visible){
+          info.textContent="Listo · buscando visitante";
+        }
         if(action==="start"&&paired){if(CHANGO&&audienceCandidate&&now-audienceSince>=500)audienceGroup=true;start();}
         if(action==="finish"&&!(CHANGO&&closingTurn&&playing.size))finish("Atención finalizada. Gracias por tu visita.");
       }catch{
