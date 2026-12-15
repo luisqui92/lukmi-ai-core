@@ -8,6 +8,7 @@ let standbyAudio=null, micInput=null, micMute=null;
 const workletLoaded=new WeakSet();
 let ctx=null, stream=null, socket=null, worklet=null, ready=false, generation=0, next=0, playing=new Set(), timer=null;
 function state(text,mode="idle"){$("status").textContent=text;document.body.dataset.state=mode;}
+let changoAnalyser=null;
 let dropTurn=false;
 const MAX_QUEUED_AUDIO=45;
 function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch{}}playing.clear();next=ctx?ctx.currentTime:0;dropTurn=false;}
@@ -23,6 +24,7 @@ function finish(text="Atención finalizada"){
   if(micInput){micInput.disconnect();micInput=null;}
   if(micMute){micMute.disconnect();micMute=null;}
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+  if(changoAnalyser){try{changoAnalyser.disconnect();}catch{}changoAnalyser=null;}
   if(ctx){if(ctx!==standbyAudio)ctx.close().catch(()=>{});ctx=null;}
   $("start").disabled=!paired;$("stop").disabled=true;state(text);
 }
@@ -33,7 +35,8 @@ function play(bytes){
   if(Math.max(0,next-ctx.currentTime)+bytes.byteLength/48000>MAX_QUEUED_AUDIO){dropTurn=true;return;}
   const dv=new DataView(bytes),b=ctx.createBuffer(1,bytes.byteLength/2,24000),ch=b.getChannelData(0);
   for(let i=0;i<ch.length;i++)ch[i]=dv.getInt16(i*2,true)/32768;
-  const source=ctx.createBufferSource();source.buffer=b;source.connect(ctx.destination);
+  const source=ctx.createBufferSource();source.buffer=b;
+  if(CHANGO){if(!changoAnalyser){changoAnalyser=ctx.createAnalyser();changoAnalyser.fftSize=256;changoAnalyser.connect(ctx.destination);}source.connect(changoAnalyser);}else source.connect(ctx.destination);
   playing.add(source);source.onended=()=>{if(!playing.delete(source))return;if(!playing.size&&ready&&!closingTurn)state("Escuchando","listening");endChangoIfReady();};
   next=Math.max(next,ctx.currentTime+.035);source.start(next);next+=b.duration;state("Hablando","speaking");
 }
@@ -244,3 +247,5 @@ if(CHANGO){
   $("nextVisitor").onclick=()=>{if(ctx)finish("¡Gracias! Siguiente persona.");latched=false;seenSince=null;absentSince=null;};
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ctx)finish();if(e.key==="n"||e.key==="N")$("nextVisitor").click();});
 }
+
+if(CHANGO){window.changoMeter=()=>{if(!changoAnalyser||!playing.size)return 0;const data=new Float32Array(changoAnalyser.fftSize);changoAnalyser.getFloatTimeDomainData(data);return Math.min(1,Math.sqrt(data.reduce((sum,x)=>sum+x*x,0)/data.length)*5);};}
