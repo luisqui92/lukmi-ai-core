@@ -19,3 +19,10 @@ class ChangoTests(unittest.TestCase):
         self.assertIn("¿Cómo están?",chango_greeting(True))
         self.assertIn("¿Cómo estás?",chango_greeting(False))
         self.assertIn("ustedes",chango_greeting(True))
+
+    def test_lip_frame_limits(self):
+        from fitness.chango_stage import Visual,LipFrame
+        from pydantic import ValidationError
+        self.assertEqual(Visual(mode="speaking",energy=0,frames=[{"t":123,"a":.4,"r":.2}]).frames[0].a,.4)
+        with self.assertRaises(ValidationError):LipFrame(t=123,a=1.1,r=0)
+        with self.assertRaises(ValidationError):Visual(mode="speaking",energy=0,frames=[{"t":123,"a":0,"r":0}]*61)
