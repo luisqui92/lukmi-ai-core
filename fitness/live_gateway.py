@@ -57,7 +57,12 @@ class Budget:
 def valid_audio(data):
     return isinstance(data,bytes) and 0<len(data)<=12800 and len(data)%2==0
 
-async def relay(browser, gemini, registry, principal, profile="fitness"):
+def chango_greeting(group=False):
+    if group:
+        return "Hay varias personas participando. Saluda naturalmente: ¡Hola! ¿Cómo están? Soy Chan’Go. Invítalos a resolver juntos una adivinanza; usa ustedes y plurales. No preguntes todos sus nombres, no menciones creadores salvo que pregunten."
+    return "Empieza naturalmente: ¡Hola! ¿Cómo estás? Soy Chan’Go. Pregunta cómo quiere que le llames. No menciones tus creadores ni el proyecto salvo que te pregunten."
+
+async def relay(browser, gemini, registry, principal, profile="fitness", group=False):
     chango=profile=="chango"
     closing=asyncio.Event()
     turn_boundary=asyncio.Event()
@@ -67,8 +72,11 @@ async def relay(browser, gemini, registry, principal, profile="fitness"):
     async def event(kind, **extra):
         await browser.send_json({"type":kind,**extra})
     await event("ready")
-    await gemini.send(json.dumps({"realtimeInput":{"text":"Empieza naturalmente: ¡Hola! ¿Cómo estás? Soy Chan’Go. Pregunta cómo quiere que le llames. No menciones tus creadores ni el proyecto salvo que te pregunten." if chango else "Inicia la atención con un saludo breve."}}))
+    await gemini.send(json.dumps({"realtimeInput":{"text":chango_greeting(group) if chango else "Inicia la atención con un saludo breve."}}))
     async def upload():
+        nonlocal group
+        last_audience=0.0
+        audience_changes=0
         total=0
         started=time.monotonic()
         while True:
@@ -78,10 +86,21 @@ async def relay(browser, gemini, registry, principal, profile="fitness"):
             if message.get("text")=="stop":
                 return
             if message.get("text") is not None:
-                if chango:raise ValueError("Comando no autorizado")
                 raw=message["text"]
                 if len(raw)>256: raise ValueError("Mensaje inválido")
                 command=json.loads(raw)
+                if chango:
+                    if not isinstance(command,dict) or set(command)!={"type","group"} or command["type"]!="audience" or type(command["group"]) is not bool:
+                        raise ValueError("Comando no autorizado")
+                    now=time.monotonic()
+                    if closing.is_set() or command["group"]==group or audience_changes>=8 or now-last_audience<4:
+                        continue
+                    group=command["group"]
+                    last_audience=now
+                    audience_changes+=1
+                    context="Ahora participan varias personas: usa ustedes y plurales" if group else "Ahora participa una persona: usa el singular"
+                    await gemini.send(json.dumps({"realtimeInput":{"text":context+". Es un ajuste de contexto, no una pregunta. No saludes de nuevo ni inicies otro tema. Mantén la adivinanza actual y permite responder; si estás esperando una respuesta, no reveles la solución."}}))
+                    continue
                 if not isinstance(command,dict) or set(command)!={"type","nonce"} or command["type"] not in ("enroll_confirm","enroll_cancel") or not isinstance(command["nonce"],str):
                     raise ValueError("Mensaje inválido")
                 async with enrollment_lock:
@@ -270,7 +289,7 @@ def build_live_router(registry):
                     first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=12))
                     if "setupComplete" not in first:
                         raise ValueError("Configuración rechazada")
-                    await relay(browser,gemini,registry,principal,profile)
+                    await relay(browser,gemini,registry,principal,profile,group=profile=="chango" and browser.query_params.get("group")=="1")
             await browser.close()
         except WebSocketDisconnect:
             pass
