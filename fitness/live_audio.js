@@ -2,6 +2,8 @@
 const $=id=>document.getElementById(id);
 const CHANGO=document.body.dataset.profile==="chango";
 let closingTurn=false,closedTurn=false,closeDrain=null,finalNotice=false;
+let audienceGroup=false,audienceCandidate=false,audienceSince=0,audienceSent=false,audienceLastSent=0;
+function syncAudience(now){if(!CHANGO||!ready||!socket||socket.readyState!==1||closingTurn||playing.size||audienceSent===audienceGroup||now-audienceLastSent<4500)return;socket.send(JSON.stringify({type:"audience",group:audienceGroup}));audienceSent=audienceGroup;audienceLastSent=now;}
 function endChangoIfReady(){if(CHANGO&&finalNotice&&!playing.size){clearTimeout(closeDrain);closeDrain=setTimeout(()=>finish("¡Gracias! Que pase la siguiente persona."),250);}}
 let paired=false;
 let standbyAudio=null, micInput=null, micMute=null;
@@ -61,7 +63,7 @@ async function start(){
     worklet=new AudioWorkletNode(ctx,"lukmi-capture");
     micInput=ctx.createMediaStreamSource(stream);micMute=ctx.createGain();
     micMute.gain.value=0;micInput.connect(worklet);worklet.connect(micMute);micMute.connect(ctx.destination);
-    const url=new URL("ws",location.href);url.protocol="wss:";if(CHANGO)url.searchParams.set("profile","chango");
+    const url=new URL("ws",location.href);url.protocol="wss:";if(CHANGO){url.searchParams.set("profile","chango");audienceSent=audienceGroup;audienceLastSent=performance.now();url.searchParams.set("group",audienceGroup?"1":"0");}
     const w=new WebSocket(url);socket=w;w.binaryType="arraybuffer";
 
     w.onmessage=e=>{
@@ -159,7 +161,7 @@ function disablePresence(){
     if(a!==ctx)a.close().catch(()=>{});
   }
   seenSince=null;absentSince=null;latched=false;
-  if(CHANGO)window.changoLook=0;
+  if(CHANGO){window.changoLook=0;audienceGroup=false;audienceCandidate=false;audienceSince=0;}
   $("presence").textContent="Activar modo recepción";
   $("presenceInfo").textContent="Cámara desactivada";
 }
@@ -215,9 +217,19 @@ async function enablePresence(){
           return b&&b.width/video.videoWidth>=.15&&Math.abs((b.originX+b.width/2)/video.videoWidth-.5)<=.33;
         });
         info.textContent=visible?"Visitante detectado":"Recepción automática activa · buscando visitante";
+        if(CHANGO){
+          const participants=faces.map(d=>d.boundingBox).filter(b=>b&&b.width/video.videoWidth>=.11&&Math.abs((b.originX+b.width/2)/video.videoWidth-.5)<=.46);
+          const group=participants.length>=2;
+          if(group!==audienceCandidate){audienceCandidate=group;audienceSince=now;}
+          if(participants.length&&now-audienceSince>=(ctx?1800:750))audienceGroup=audienceCandidate;
+          if(!participants.length&&!ctx){audienceGroup=false;audienceCandidate=false;audienceSince=now;}
+          const center=participants.length?participants.reduce((sum,b)=>sum+(b.originX+b.width/2)/video.videoWidth,0)/participants.length:.5;
+          window.changoLook=Math.max(-1,Math.min(1,1-2*center));
+          if(visible)info.textContent=audienceGroup?"Grupo detectado":"Visitante detectado";
+          syncAudience(now);
+        }
         const action=presenceStep(now,visible,!!ctx);
-        if(action==="start"&&paired){start();}
-        if(CHANGO){const centered=faces.filter(d=>d.boundingBox&&d.boundingBox.width/video.videoWidth>=.15).sort((a,b)=>b.boundingBox.width-a.boundingBox.width)[0];const b=centered&&centered.boundingBox;window.changoLook=b?Math.max(-1,Math.min(1,1-2*(b.originX+b.width/2)/video.videoWidth)):0;}
+        if(action==="start"&&paired){if(CHANGO&&audienceCandidate&&now-audienceSince>=500)audienceGroup=true;start();}
         if(action==="finish"&&!(CHANGO&&closingTurn&&playing.size))finish("Atención finalizada. Gracias por tu visita.");
       }catch{
         disablePresence();
