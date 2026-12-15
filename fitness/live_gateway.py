@@ -27,7 +27,7 @@ MAX_SECONDS = 120
 MAX_BYTES = 32000 * MAX_SECONDS
 MAX_STARTS = 10
 
-def config(registry):
+def config(registry,profile="fitness"):
     # Separate server-only key; never served by a web route.
     p = registry.root.parent / "live.key"
     if p.stat().st_mode & 0o077 or not p.is_file():
@@ -36,16 +36,17 @@ def config(registry):
     if not key or len(key) > 256 or any(ch.isspace() for ch in key):
         raise ValueError("Clave inválida")
     model = os.environ.get("LUKMI_LIVE_MODEL", "gemini-3.1-flash-live-preview")
-    return ENDPOINT+"?"+urlencode({"key":key}), build_setup(model,"fitness")
+    return ENDPOINT+"?"+urlencode({"key":key}), build_setup(model,profile)
 
 class Budget:
-    def __init__(self):
+    def __init__(self, max_starts=MAX_STARTS):
+        self.max_starts=max_starts
         self.active=False
         self.starts=deque()
     def acquire(self, now):
         while self.starts and self.starts[0] <= now-3600:
             self.starts.popleft()
-        if self.active or len(self.starts)>=MAX_STARTS:
+        if self.active or len(self.starts)>=self.max_starts:
             return False
         self.active=True
         self.starts.append(now)
@@ -56,13 +57,15 @@ class Budget:
 def valid_audio(data):
     return isinstance(data,bytes) and 0<len(data)<=12800 and len(data)%2==0
 
-async def relay(browser, gemini, registry, principal):
-    enrollment=LiveEnrollment(registry,principal)
+async def relay(browser, gemini, registry, principal, profile="fitness"):
+    chango=profile=="chango"
+    closing=asyncio.Event()
+    enrollment=None if chango else LiveEnrollment(registry,principal)
     enrollment_lock=asyncio.Lock()
     async def event(kind, **extra):
         await browser.send_json({"type":kind,**extra})
     await event("ready")
-    await gemini.send(json.dumps({"realtimeInput":{"text":"Inicia la atención con un saludo breve."}}))
+    await gemini.send(json.dumps({"realtimeInput":{"text":"Saluda, preséntate brevemente como Chan’Go desarrollado por LUKMI y el ingeniero Luis Quiroga, y pregunta cómo quiere que le llames." if chango else "Inicia la atención con un saludo breve."}}))
     async def upload():
         total=0
         started=time.monotonic()
@@ -73,6 +76,7 @@ async def relay(browser, gemini, registry, principal):
             if message.get("text")=="stop":
                 return
             if message.get("text") is not None:
+                if chango:raise ValueError("Comando no autorizado")
                 raw=message["text"]
                 if len(raw)>256: raise ValueError("Mensaje inválido")
                 command=json.loads(raw)
@@ -89,6 +93,7 @@ async def relay(browser, gemini, registry, principal):
             total+=len(audio)
             if total>MAX_BYTES or total>32000*(time.monotonic()-started+2):
                 raise ValueError("Límite de audio")
+            if closing.is_set():continue
             await gemini.send(json.dumps({"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":base64.b64encode(audio).decode("ascii")}}}))
     async def download():
         count=0
@@ -96,6 +101,7 @@ async def relay(browser, gemini, registry, principal):
             data=json.loads(raw)
             calls=data.get("toolCall",{}).get("functionCalls",[])
             if calls:
+                if chango:raise ValueError("Herramientas no autorizadas")
                 results=[]
                 for fc in calls:
                     count+=1
@@ -132,7 +138,14 @@ async def relay(browser, gemini, registry, principal):
         while True:
             await asyncio.sleep(5)
             await asyncio.to_thread(registry.fitness_service,principal)
-    tasks=[asyncio.create_task(f()) for f in (upload,download,authorization)]
+    async def farewell():
+        await asyncio.sleep(50)
+        closing.set()
+        await event("closing")
+        await gemini.send(json.dumps({"realtimeInput":{"text":"Turno terminado. Despídete en una frase breve y amable, agradece la visita e invita a pasar a la siguiente persona. No hagas preguntas."}}))
+        await asyncio.sleep(15)
+        await event("finish")
+    tasks=[asyncio.create_task(f()) for f in ((upload,download,authorization,farewell) if chango else (upload,download,authorization))]
     try:
         done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
         for task in done:
@@ -145,6 +158,7 @@ async def relay(browser, gemini, registry, principal):
 def build_live_router(registry):
     router=APIRouter()
     budget=Budget()
+    chango_budget=Budget(40)
     pairings=Pairings(registry)
     def check_origin(request):
         if request.headers.get("origin")!=ORIGIN:
@@ -185,8 +199,9 @@ def build_live_router(registry):
         response.delete_cookie(COOKIE,path=PATH,secure=True,httponly=True,samesite="strict")
         return response
     @router.get("/live/")
-    def page():
-        html=Path(__file__).with_name("live.html").read_text()
+    def page(profile:str="fitness"):
+        if profile not in ("fitness","chango"):raise HTTPException(404)
+        html=Path(__file__).with_name("chango_live.html" if profile=="chango" else "live.html").read_text()
         return HTMLResponse(html,headers={"Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"})
     @router.get("/live/audio.js")
     def script():
@@ -201,7 +216,10 @@ def build_live_router(registry):
             return
         await browser.accept()
         acquired=False
+        profile=browser.query_params.get("profile","fitness")
+        selected_budget=chango_budget if profile=="chango" else budget
         try:
+            if profile not in ("fitness","chango"):raise ValueError("Perfil inválido")
             if browser.cookies.get(COOKIE):
                 principal=await asyncio.to_thread(pairings.resolve,browser.cookies[COOKIE])
             else:
@@ -212,20 +230,20 @@ def build_live_router(registry):
                 if not isinstance(msg,dict) or set(msg)!={"token"}:
                     raise ValueError("Autenticación inválida")
                 principal=await asyncio.to_thread(registry.authenticate,msg["token"],"fitness","device")
-            url,setup=await asyncio.to_thread(config,registry)
-            acquired=budget.acquire(time.monotonic())
+            url,setup=await asyncio.to_thread(config,registry,profile)
+            acquired=selected_budget.acquire(time.monotonic())
             if not acquired:
                 await browser.send_json({"type":"error","message":"Límite de sesiones del piloto."})
                 await browser.close(code=1013)
                 return
             from websockets.asyncio.client import connect
-            async with asyncio.timeout(MAX_SECONDS):
+            async with asyncio.timeout(85 if profile=="chango" else MAX_SECONDS):
                 async with connect(url,open_timeout=10,close_timeout=2,max_size=2000000,max_queue=8) as gemini:
                     await gemini.send(json.dumps(setup))
                     first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=12))
                     if "setupComplete" not in first:
                         raise ValueError("Configuración rechazada")
-                    await relay(browser,gemini,registry,principal)
+                    await relay(browser,gemini,registry,principal,profile)
             await browser.close()
         except WebSocketDisconnect:
             pass
@@ -245,7 +263,7 @@ def build_live_router(registry):
                 await browser.close(code=1011)
             except Exception: pass
         finally:
-            if acquired: budget.release()
+            if acquired: selected_budget.release()
     from fitness.face_pilot import build_face_device_router
     router.include_router(build_face_device_router(registry))
     return router
