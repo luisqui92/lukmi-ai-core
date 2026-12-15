@@ -1,5 +1,8 @@
 "use strict";
 const $=id=>document.getElementById(id);
+const CHANGO=document.body.dataset.profile==="chango";
+let closingTurn=false,closedTurn=false,closeDrain=null;
+function endChangoIfReady(){if(CHANGO&&closingTurn&&closedTurn&&!playing.size){clearTimeout(closeDrain);closeDrain=setTimeout(()=>finish("¡Gracias! Que pase la siguiente persona."),250);}}
 let paired=false;
 let standbyAudio=null, micInput=null, micMute=null;
 const workletLoaded=new WeakSet();
@@ -11,6 +14,7 @@ function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch
 let enrollmentNonce=null,enrollmentTimer=null;
 function hideEnrollment(){clearTimeout(enrollmentTimer);enrollmentNonce=null;$("enrollment").hidden=true;}
 function finish(text="Atención finalizada"){
+  closingTurn=false;closedTurn=false;clearTimeout(closeDrain);
   hideEnrollment();
   generation++;ready=false;clearTimeout(timer);clearAudio();
   const w=socket;socket=null;
@@ -30,7 +34,7 @@ function play(bytes){
   const dv=new DataView(bytes),b=ctx.createBuffer(1,bytes.byteLength/2,24000),ch=b.getChannelData(0);
   for(let i=0;i<ch.length;i++)ch[i]=dv.getInt16(i*2,true)/32768;
   const source=ctx.createBufferSource();source.buffer=b;source.connect(ctx.destination);
-  playing.add(source);source.onended=()=>{if(!playing.delete(source))return;if(!playing.size&&ready)state("Escuchando","listening");};
+  playing.add(source);source.onended=()=>{if(!playing.delete(source))return;if(!playing.size&&ready&&!closingTurn)state("Escuchando","listening");endChangoIfReady();};
   next=Math.max(next,ctx.currentTime+.035);source.start(next);next+=b.duration;state("Hablando","speaking");
 }
 async function start(){
@@ -54,7 +58,7 @@ async function start(){
     worklet=new AudioWorkletNode(ctx,"lukmi-capture");
     micInput=ctx.createMediaStreamSource(stream);micMute=ctx.createGain();
     micMute.gain.value=0;micInput.connect(worklet);worklet.connect(micMute);micMute.connect(ctx.destination);
-    const url=new URL("ws",location.href);url.protocol="wss:";
+    const url=new URL("ws",location.href);url.protocol="wss:";if(CHANGO)url.searchParams.set("profile","chango");
     const w=new WebSocket(url);socket=w;w.binaryType="arraybuffer";
 
     w.onmessage=e=>{
@@ -76,18 +80,19 @@ async function start(){
       }
       if(d.type==="ready"){ready=true;state("Escuchando","listening");}
       if(d.type==="interrupt"){clearAudio();state("Escuchando","listening");}
-      if(d.type==="turn"){dropTurn=false;}
+      if(d.type==="closing"&&CHANGO){closingTurn=true;closedTurn=false;clearAudio();state("Despidiéndome…","speaking");}
+      if(d.type==="turn"){dropTurn=false;if(CHANGO&&closingTurn){closedTurn=true;endChangoIfReady();}}
       if(d.type==="finish")finish("Tiempo de atención finalizado.");
       if(d.type==="error")finish(d.message||"Error de conexión");
     };
     w.onerror=()=>{if(id===generation)finish("No se pudo conectar con la voz Live.");};
     w.onclose=()=>{if(id===generation){finish(ready?"Atención finalizada":"Conexión rechazada o no disponible.");refresh(false);}};
     worklet.port.onmessage=e=>{
-      if(id!==generation||!ready||w.readyState!==1)return;
+      if(id!==generation||!ready||w.readyState!==1||closingTurn)return;
       if(w.bufferedAmount>64000){finish("Conexión lenta. Vuelve a iniciar.");return;}
       w.send(e.data);
     };
-    timer=setTimeout(()=>{if(id===generation)finish("Tiempo de atención finalizado.");},120000);
+    timer=setTimeout(()=>{if(id===generation)finish("Tiempo de atención finalizado.");},CHANGO?80000:120000);
   }catch{if(id===generation)finish("No se pudo iniciar el micrófono o el audio.");}
 }
 async function refresh(show=true){
@@ -104,7 +109,7 @@ async function refresh(show=true){
 async function boot(){
   const ticket=new URLSearchParams(location.hash.slice(1)).get("activate");
   if(ticket){
-    history.replaceState(null,"",location.pathname);
+    history.replaceState(null,"",location.pathname+location.search);
     state("Activando dispositivo…");
     try{
       const r=await fetch("activate",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:ticket})});
@@ -232,3 +237,10 @@ function decideEnrollment(confirm){
 }
 $("enrollConfirm").onclick=()=>decideEnrollment(true);
 $("enrollCancel").onclick=()=>decideEnrollment(false);
+
+if(CHANGO){
+  const fs=$("fullscreen");
+  fs.onclick=async()=>{try{if(!document.fullscreenElement){await document.documentElement.requestFullscreen();}else await document.exitFullscreen();}catch{state("Usa pantalla completa del navegador.");}};
+  $("nextVisitor").onclick=()=>{if(ctx)finish("¡Gracias! Siguiente persona.");latched=false;seenSince=null;absentSince=null;};
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ctx)finish();if(e.key==="n"||e.key==="N")$("nextVisitor").click();});
+}
