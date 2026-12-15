@@ -8,26 +8,36 @@ from typing import Literal
 from fitness.live_pairing import COOKIE
 from fitness.tenancy import AuthorizationError
 HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}
+class LipFrame(BaseModel):
+    t:int=Field(ge=0,le=9999999999999)
+    a:float=Field(ge=0,le=1,allow_inf_nan=False)
+    r:float=Field(ge=0,le=1,allow_inf_nan=False)
+
 class Visual(BaseModel):
     mode:Literal["idle","listening","speaking"]
     energy:float=Field(ge=0,le=1,allow_inf_nan=False)
     look:float=Field(default=0,ge=-1,le=1,allow_inf_nan=False)
+    frames:list[LipFrame]=Field(default_factory=list,max_length=60)
 def build_stage_router(pairings):
     router=APIRouter()
-    latest={"mode":"idle","energy":0.0,"look":0.0}
+    latest={"mode":"idle","energy":0.0,"look":0.0,"frames":[]}
     updated=0.0
     @router.get("/live/chango-stage")
     def read():
-        return JSONResponse(latest if time.monotonic()-updated<3 else {"mode":"idle","energy":0.0,"look":0.0},headers=HEADERS)
+        snapshot=latest.copy() if time.monotonic()-updated<3 else {"mode":"idle","energy":0.0,"look":0.0,"frames":[]}
+        snapshot["server_ms"]=int(time.time()*1000)
+        return JSONResponse(snapshot,headers=HEADERS)
     @router.post("/live/chango-stage")
     def write(body:Visual,request:Request):
         nonlocal updated
         if request.headers.get("origin")!="https://lukmi.chatgo.ia.bo":raise HTTPException(403)
         try:pairings.resolve(request.cookies.get(COOKIE))
         except AuthorizationError:raise HTTPException(401) from None
-        latest.update(mode=body.mode,energy=body.energy if body.mode=="speaking" else 0.0,look=body.look)
+        now=int(time.time()*1000)
+        frames=sorted((x.model_dump() for x in body.frames if now-500<=x.t<=now+2000),key=lambda x:x["t"]) if body.mode=="speaking" else []
+        latest.update(mode=body.mode,energy=body.energy if body.mode=="speaking" else 0.0,look=body.look,frames=frames)
         updated=time.monotonic()
-        return JSONResponse({"ok":True},headers=HEADERS)
+        return JSONResponse({"ok":True,"server_ms":now},headers=HEADERS)
     @router.get("/live/chango-screen/")
     def screen():
         return HTMLResponse(Path(__file__).with_name("chango_screen.html").read_text(),headers=HEADERS|{
