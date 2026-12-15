@@ -13,3 +13,9 @@ class ChangoTests(unittest.TestCase):
         from pydantic import ValidationError
         self.assertEqual(Visual(mode="listening",energy=0,look=.5).look,.5)
         with self.assertRaises(ValidationError):Visual(mode="speaking",energy=0,look=2)
+
+    def test_group_greeting(self):
+        from fitness.live_gateway import chango_greeting
+        self.assertIn("¿Cómo están?",chango_greeting(True))
+        self.assertIn("¿Cómo estás?",chango_greeting(False))
+        self.assertIn("ustedes",chango_greeting(True))
