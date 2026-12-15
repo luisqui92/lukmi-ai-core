@@ -65,7 +65,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness"):
     async def event(kind, **extra):
         await browser.send_json({"type":kind,**extra})
     await event("ready")
-    await gemini.send(json.dumps({"realtimeInput":{"text":"Saluda, preséntate brevemente como Chan’Go desarrollado por LUKMI y el ingeniero Luis Quiroga, y pregunta cómo quiere que le llames." if chango else "Inicia la atención con un saludo breve."}}))
+    await gemini.send(json.dumps({"realtimeInput":{"text":"Empieza naturalmente: ¡Hola! ¿Cómo estás? Soy Chan’Go. Pregunta cómo quiere que le llames. No menciones tus creadores ni el proyecto salvo que te pregunten." if chango else "Inicia la atención con un saludo breve."}}))
     async def upload():
         total=0
         started=time.monotonic()
@@ -160,6 +160,8 @@ def build_live_router(registry):
     budget=Budget()
     chango_budget=Budget(40)
     pairings=Pairings(registry)
+    from fitness.chango_stage import build_stage_router
+    router.include_router(build_stage_router(pairings))
     def check_origin(request):
         if request.headers.get("origin")!=ORIGIN:
             raise HTTPException(403,"Origen no autorizado")
