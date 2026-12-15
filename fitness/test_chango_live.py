@@ -80,3 +80,12 @@ assert.equal(latched,false);
         from pydantic import ValidationError
         self.assertEqual(Visual(mode="speaking",energy=0,gesture="joy").gesture,"joy")
         with self.assertRaises(ValidationError):Visual(mode="idle",energy=0,gesture="other")
+
+    def test_chango_accent_is_shared_and_isolated(self):
+        from fitness.live_tools import CHANGO_ACCENT
+        from pathlib import Path
+        prompt=build_setup("gemini-test","chango")["setup"]["systemInstruction"]["parts"][0]["text"]
+        self.assertTrue(prompt.startswith(CHANGO_ACCENT))
+        self.assertIn("acento cochabambino",prompt)
+        self.assertNotIn(CHANGO_ACCENT,build_setup("gemini-test","fitness")["setup"]["systemInstruction"]["parts"][0]["text"])
+        self.assertIn('CHANGO_ACCENT+"Eres Chan’Go. Pronuncia',Path(__file__).with_name("live_gateway.py").read_text())
