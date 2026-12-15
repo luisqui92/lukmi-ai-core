@@ -17,6 +17,7 @@ class Visual(BaseModel):
     mode:Literal["idle","listening","speaking"]
     energy:float=Field(ge=0,le=1,allow_inf_nan=False)
     look:float=Field(default=0,ge=-1,le=1,allow_inf_nan=False)
+    gesture:Literal["none","joy","surprise","think"]="none"
     frames:list[LipFrame]=Field(default_factory=list,max_length=60)
 def build_stage_router(pairings):
     router=APIRouter()
@@ -35,7 +36,7 @@ def build_stage_router(pairings):
         except AuthorizationError:raise HTTPException(401) from None
         now=int(time.time()*1000)
         frames=sorted((x.model_dump() for x in body.frames if now-500<=x.t<=now+2000),key=lambda x:x["t"]) if body.mode=="speaking" else []
-        latest.update(mode=body.mode,energy=body.energy if body.mode=="speaking" else 0.0,look=body.look,frames=frames)
+        latest.update(mode=body.mode,energy=body.energy if body.mode=="speaking" else 0.0,look=body.look,frames=frames,gesture=body.gesture)
         updated=time.monotonic()
         return JSONResponse({"ok":True,"server_ms":now},headers=HEADERS)
     @router.get("/live/chango-screen/")
