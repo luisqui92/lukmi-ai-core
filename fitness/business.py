@@ -13,6 +13,7 @@ class FitnessBusiness:
         self.db = Path(db)
         with self.connection() as c:
             c.executescript("""
+            CREATE TABLE IF NOT EXISTS reception_info(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL,hours TEXT NOT NULL,location TEXT NOT NULL,services TEXT NOT NULL,requirements TEXT NOT NULL,payment TEXT NOT NULL,updated TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, name TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor>0), active INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, plan TEXT NOT NULL REFERENCES plans(id), amount_minor INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'draft', created TEXT NOT NULL, updated TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS payment_requests(id TEXT PRIMARY KEY, draft TEXT NOT NULL UNIQUE REFERENCES drafts(id), amount_minor INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'not_connected', created TEXT NOT NULL);
