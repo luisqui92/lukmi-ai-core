@@ -48,3 +48,35 @@ class ManagerSessionTests(unittest.TestCase):
             t=r.provision("Prueba","fitness")
             _,key=r.issue(t,"device")
             with self.assertRaises(AuthorizationError):ManagerSessions(r).start(key)
+
+    def test_password_login_and_rotation(self):
+        with tempfile.TemporaryDirectory() as root:
+            r=TenantRegistry(root)
+            t=r.provision("Demo","fitness")
+            _,key=r.issue(t,"admin")
+            s=ManagerSessions(r)
+            s.configure_password(key,"Demo User","TestPassword123!")
+            with self.assertRaises(AuthorizationError):s.login_password("Demo User","incorrecto")
+            cookie=s.login_password(" DEMO USER ","TestPassword123!")
+            self.assertEqual(r.authenticate(s.access(cookie),"fitness","admin").tenant_id,t)
+            s.configure_password(key,"Demo User","AnotherPassword456!")
+            with self.assertRaises(AuthorizationError):s.access(cookie)
+            with self.assertRaises(AuthorizationError):s.login_password("Demo User","TestPassword123!")
+            self.assertTrue(s.login_password("Demo User","AnotherPassword456!"))
+
+    def test_http_password_only(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from fitness.manager_sessions import build_session_router
+        with tempfile.TemporaryDirectory() as root:
+            r=TenantRegistry(root)
+            t=r.provision("Demo","fitness")
+            _,key=r.issue(t,"admin")
+            ManagerSessions(r).configure_password(key,"demo","TestPassword123!")
+            app=FastAPI()
+            app.include_router(build_session_router(r))
+            with TestClient(app) as c:
+                headers={"X-Lukmi-Session":"1"}
+                self.assertEqual(c.post("/session/login",json={"credential":key},headers=headers).status_code,422)
+                self.assertEqual(c.post("/session/login",json={"username":"demo","password":"wrong"},headers=headers).status_code,401)
+                self.assertEqual(c.post("/session/login",json={"username":"demo","password":"TestPassword123!"},headers=headers).status_code,200)
