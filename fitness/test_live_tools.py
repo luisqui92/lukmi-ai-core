@@ -21,7 +21,7 @@ class LiveToolsTests(unittest.TestCase):
     def test_setup(self):
         s=build_setup("gemini-3.1-flash-live-preview","fitness")["setup"]
         self.assertEqual(s["generationConfig"]["responseModalities"],["AUDIO"])
-        self.assertEqual(len(s["tools"][0]["functionDeclarations"]),3)
+        self.assertEqual(len(s["tools"][0]["functionDeclarations"]),4)
     def test_other_profiles(self):
         for p in ("cinema","banking"):
             self.assertNotIn("tools",build_setup("gemini-3.1-flash-live-preview",p)["setup"])
@@ -46,3 +46,12 @@ class LiveToolsTests(unittest.TestCase):
         r=self.call("consultar_planes")
         self.assertEqual(len(r["plans"]),8)
         self.assertTrue(r["more"])
+
+    def test_reception_facts(self):
+        from fitness.reception_info import ReceptionInfo,save_info
+        self.assertEqual(self.call("consultar_recepcion")["info"]["hours"],"")
+        save_info(self.s,ReceptionInfo(name="Demo A",hours="Lunes 08:00 a 17:00"))
+        self.assertEqual(self.call("consultar_recepcion")["info"]["hours"],"Lunes 08:00 a 17:00")
+        self.assertEqual(self.call("consultar_recepcion",p=self.b)["info"]["hours"],"")
+        self.assertFalse(self.call("consultar_recepcion",p=self.admin)["ok"])
+        self.assertFalse(self.call("consultar_recepcion",{"hours":"falso"})["ok"])
