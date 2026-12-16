@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from fitness.tenancy import AuthorizationError
+from fitness.reception_info import ReceptionInfo,get_info,save_info
 
 NO_CACHE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 def build_manager_router(registry):
@@ -17,6 +18,14 @@ def build_manager_router(registry):
             "Referrer-Policy": "no-referrer",
         })
 
+    @router.put("/admin/reception-info")
+    def update_info(body:ReceptionInfo,x_admin_token:str=Header(default="")):
+        try:
+            principal=registry.authenticate(x_admin_token,"fitness","admin")
+            service=registry.fitness_service(principal)
+        except AuthorizationError:
+            raise HTTPException(401,"No autorizado",headers=NO_CACHE) from None
+        return JSONResponse(save_info(service,body),headers=NO_CACHE)
     @router.get("/admin/overview")
     def overview(x_admin_token: str = Header(default="")):
         try:
@@ -43,6 +52,7 @@ def build_manager_router(registry):
                 "attendance": "SELECT id,reference,status,created FROM attendance_requests ORDER BY created DESC LIMIT 100",
             }.items():
                 result[key] = [dict(r) for r in c.execute(sql)]
+        result["reception_info"]=get_info(service)
         return JSONResponse(result, headers=NO_CACHE)
     from fitness.members import build_members_router
     router.include_router(build_members_router(registry))
