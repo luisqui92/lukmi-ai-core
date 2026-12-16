@@ -17,6 +17,7 @@ from fitness.coach import Coach
 from fitness.enrollment import normalize
 from fitness.members import today
 from fitness.coach_intents import intent
+from fitness.reception_info import get_info
 from fitness.tenancy import AuthorizationError
 
 def digest(value):
@@ -105,6 +106,17 @@ class WhatsAppCoach:
                 rows=c.execute("SELECT name,amount_minor FROM plans WHERE active=1 ORDER BY amount_minor LIMIT 8").fetchall()
                 from fitness.enrollment import price
                 return reply("LUKMI Fitness: "+("\n".join(r["name"]+": "+price(r["amount_minor"])+" Bs" for r in rows) if rows else "Consulta los planes en recepción.")+" Para inscribirte, acércate a recepción.")
+            public_query=normalize(cmd)
+            field=next((key for key,words in {
+                "hours":("horario","horarios","abren","cierran","hora abren","hora cierran"),
+                "location":("ubicacion","direccion","donde estan","donde queda","como llegar"),
+                "services":("servicios","clases","que clases","que ofrecen"),
+                "requirements":("requisitos","como me inscribo","como inscribirme","que necesito para inscribirme"),
+                "payment":("medios de pago","como pago","como pagar","aceptan qr")
+            }.items() if any(word in public_query for word in words)),None)
+            if field:
+                info=get_info(self.service)
+                return reply((info["name"] or "Centro Wellness ATLETIKA")+": "+(info[field] or "Ese dato todavía no está confirmado. Consulta en recepción.")+(" El pago debe verificarse en recepción." if field=="payment" else ""))
             if not linked or not linked["active"]:
                 return reply("LUKMI Fitness: solicita tu código de vinculación en recepción. No compartas datos personales por este chat.")
             if cmd.upper()=="ALIMENTACION":
