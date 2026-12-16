@@ -233,7 +233,7 @@ def build_live_router(registry):
             active=True
         except AuthorizationError:
             active=False;gym_name=""
-        return JSONResponse({"paired":active,"gym_name":gym_name},headers={"Cache-Control":"no-store"})
+        return JSONResponse({"paired":active,**({"gym_name":gym_name} if gym_name else {})},headers={"Cache-Control":"no-store"})
     @router.post("/live/pair")
     def pair(body:PairRequest,request:Request):
         check_origin(request)
