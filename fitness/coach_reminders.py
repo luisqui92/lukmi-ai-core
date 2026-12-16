@@ -9,6 +9,9 @@ from urllib.parse import urlencode
 from fitness.meta_webhook import load_config, private_file
 from fitness.tenancy import TenantRegistry
 from fitness.whatsapp_coach import WhatsAppCoach
+from fitness.delivery_status import message_ref
+import logging
+LOG=logging.getLogger("lukmi.meta.delivery")
 
 INTRO="atletika_1"
 DAILY="atletika2"
@@ -37,6 +40,12 @@ def send_template(cfg,token,phone,name,language):
     with urlopen(req,timeout=10) as response:
         result=json.loads(response.read(65536))
     if not result.get("messages"):raise ValueError("No aceptado")
+    item=result["messages"][0]
+    ref=message_ref(item.get("id"))
+    status=item.get("message_status")
+    result={"ref":ref,"provider_status":status if status in ("accepted","held_for_quality_assessment") else "unknown"}
+    LOG.warning("WA_ACCEPTED %s",json.dumps(result,separators=(",",":")))
+    return result
 
 def run(service,config,send,*,at=None,apply=False,ignore_schedule=False):
     local=(at or datetime.now(timezone.utc)).astimezone(LOCAL)
