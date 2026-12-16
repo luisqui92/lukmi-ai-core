@@ -6,6 +6,7 @@ from fitness.tenancy import AuthorizationError
 from fitness.reception_info import ReceptionInfo,get_info,save_info
 from fitness.bank_qr import BankQR,read_qr,save_qr
 from fitness.business import BusinessError
+from fitness.manager_dossier import dossier,report
 
 NO_CACHE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 def build_manager_router(registry):
@@ -37,6 +38,22 @@ def build_manager_router(registry):
         except AuthorizationError:
             raise HTTPException(401,"No autorizado",headers=NO_CACHE) from None
         return JSONResponse(save_info(service,body),headers=NO_CACHE)
+    @router.get("/admin/members/{member_id}/dossier")
+    def member_dossier(member_id:str,x_admin_token:str=Header(default="")):
+        try:
+            p=registry.authenticate(x_admin_token,"fitness","admin")
+            return JSONResponse(dossier(registry.fitness_service(p),member_id),headers=NO_CACHE)
+        except AuthorizationError:
+            raise HTTPException(401,"No autorizado",headers=NO_CACHE) from None
+        except BusinessError:
+            raise HTTPException(404,"Socio no disponible",headers=NO_CACHE) from None
+    @router.get("/admin/reports")
+    def reports(x_admin_token:str=Header(default="")):
+        try:
+            p=registry.authenticate(x_admin_token,"fitness","admin")
+            return JSONResponse(report(registry.fitness_service(p)),headers=NO_CACHE)
+        except AuthorizationError:
+            raise HTTPException(401,"No autorizado",headers=NO_CACHE) from None
     @router.get("/admin/overview")
     def overview(x_admin_token: str = Header(default="")):
         try:
