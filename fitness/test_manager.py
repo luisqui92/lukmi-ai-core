@@ -60,3 +60,14 @@ class ManagerTests(unittest.TestCase):
         p=self.r.authenticate(self.at,"fitness","admin")
         self.r.revoke(p.credential_id)
         self.assertEqual(self.overview(self.at).status_code,401)
+
+    def test_qr_admin_only_and_tenant_scope(self):
+        from fitness.test_bank_qr import sample_png
+        body={"png":sample_png(),"beneficiary":"Demo A","confirmed":True}
+        url=self.base+"admin/bank-qr"
+        self.assertEqual(self.client.put(url,json=body,headers={"X-Admin-Token":self.dt}).status_code,401)
+        self.assertEqual(self.client.put(url,json=body,headers={"X-Admin-Token":self.at}).status_code,200)
+        self.assertEqual(self.overview(self.at).json()["bank_qr"],{"configured":True,"beneficiary":"Demo A"})
+        self.assertFalse(self.overview(self.bt).json()["bank_qr"]["configured"])
+        self.assertEqual(self.client.put(url,json={"png":""},headers={"X-Admin-Token":self.at}).status_code,200)
+        self.assertFalse(self.overview(self.at).json()["bank_qr"]["configured"])
