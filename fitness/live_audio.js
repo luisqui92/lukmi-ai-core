@@ -22,7 +22,7 @@ let dropTurn=false;
 const MAX_QUEUED_AUDIO=45;
 function clearAudio(){for(const s of playing){s.onended=null;try{s.stop();}catch{}}playing.clear();changoFrames=[];next=ctx?ctx.currentTime:0;dropTurn=false;}
 let enrollmentNonce=null,enrollmentTimer=null;
-function hideEnrollment(){clearTimeout(enrollmentTimer);enrollmentNonce=null;$("enrollment").hidden=true;}
+function hideEnrollment(){clearTimeout(enrollmentTimer);enrollmentNonce=null;$("enrollment").hidden=true;if($("bankQR")){$("bankQR").hidden=true;$("bankQRImage").removeAttribute("src");$("bankQRAmount").textContent="";$("bankQRBeneficiary").textContent="";}}
 function finish(text="Atención finalizada"){
   if(CHANGO){if(!inviteActive&&finalNotice&&showSince)showCompleted++;inviteActive=false;showSince=0;showGesture="none";showGestureUntil=0;scheduleInvite();refreshShow();}
   closingTurn=false;closedTurn=false;finalNotice=false;clearTimeout(closeDrain);
@@ -101,7 +101,13 @@ async function start(invitation=false){
         hideEnrollment();$("enrollment").hidden=false;
         $("enrollmentMessage").textContent=d.message;
         $("enrollConfirm").hidden=true;$("enrollCancel").hidden=true;
-        enrollmentTimer=setTimeout(()=>hideEnrollment(),12000);
+        if(!CHANGO&&d.ok&&typeof d.qr==="string"&&d.qr.length<=350000&&Number.isInteger(d.amount_minor)&&d.amount_minor>0&&$("bankQR")){
+          $("bankQRImage").src="data:image/png;base64,"+d.qr;
+          $("bankQRAmount").textContent=(d.amount_minor/100).toFixed(2)+" Bs";
+          $("bankQRBeneficiary").textContent=d.beneficiary||"";
+          $("bankQR").hidden=false;
+          enrollmentTimer=setTimeout(()=>hideEnrollment(),60000);
+        }else enrollmentTimer=setTimeout(()=>hideEnrollment(),12000);
       }
       if(d.type==="ready"){ready=true;state(invitation?"Invitando al público":"Escuchando",invitation?"idle":"listening");}
       if(CHANGO&&d.type==="expression"&&["joy","surprise","think"].includes(d.gesture))showExpression(d.gesture);
