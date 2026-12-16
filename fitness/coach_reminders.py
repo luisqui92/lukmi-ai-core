@@ -10,8 +10,9 @@ from fitness.meta_webhook import load_config, private_file
 from fitness.tenancy import TenantRegistry
 from fitness.whatsapp_coach import WhatsAppCoach
 
-INTRO="atletika_bienvenida_v1"
-DAILY="atletika_recordatorio_v1"
+INTRO="atletika_1"
+DAILY="atletika2"
+TEMPLATE_LANGUAGE="es_PE"
 LOCAL=timezone(timedelta(hours=-4))
 
 def approved_templates(cfg,token,waba,language):
@@ -46,7 +47,7 @@ def run(service,config,send,*,at=None,apply=False,ignore_schedule=False):
     if ignore_schedule and mode!="pilot":raise ValueError("Prueba inmediata solo en modo piloto")
     cap=config.get("max_daily",1)
     if type(cap) is not int or not 1<=cap<=100:raise ValueError("Límite inválido")
-    language=config.get("language","es")
+    language=config.get("language",TEMPLATE_LANGUAGE)
     if not re.fullmatch(r"[a-z]{2}(?:_[A-Z]{2})?",language):raise ValueError("Idioma inválido")
     WhatsAppCoach(service)
     with service.connection() as c:
@@ -106,7 +107,7 @@ def main():
     service=registry.fitness_service(principal)
     token=private_file(root/"meta.key")
     if args.status or (args.apply and config.get("enabled") is True):
-        statuses=approved_templates(cfg,token,config.get("waba_id"),config.get("language","es"))
+        statuses=approved_templates(cfg,token,config.get("waba_id"),config.get("language",TEMPLATE_LANGUAGE))
         print(json.dumps({"templates":statuses},ensure_ascii=False))
         if args.status:return
         if any(s!="APPROVED" for s in statuses.values()):
