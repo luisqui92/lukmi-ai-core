@@ -1,9 +1,38 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const CHANGO=document.body.dataset.profile==="chango";
+// Anonymous short-lived position tracks; no images, identities, descriptors or persistence.
+class FitnessAudience {
+  constructor(){this.reset();}
+  reset(){this.tracks=[];this.nextId=1;this.count=0;this.candidate=0;this.since=0;}
+  update(now,boxes,w,h){
+    if(!(w>0&&h>0))return {count:this.count,near:false};
+    const detections=boxes.filter(b=>b&&[b.originX,b.originY,b.width,b.height].every(Number.isFinite)&&b.width/w>=.045&&b.height/h>=.055).map(b=>({x:(b.originX+b.width/2)/w,y:(b.originY+b.height/2)/h,size:b.width/w})).filter(b=>b.x>=.02&&b.x<=.98&&b.y>=0&&b.y<=1).slice(0,12);
+    this.tracks=this.tracks.filter(t=>now-t.last<=1250);
+    const edges=[];
+    for(const t of this.tracks)for(let i=0;i<detections.length;i++){
+      const b=detections[i],d=Math.hypot(t.x-b.x,t.y-b.y);
+      if(d<.14&&b.size/t.size>.45&&b.size/t.size<2.2)edges.push({t,i,d});
+    }
+    edges.sort((a,b)=>a.d-b.d);
+    const used=new Set(),matched=new Set();
+    for(const {t,i} of edges){
+      if(used.has(i)||matched.has(t.id))continue;
+      Object.assign(t,detections[i],{last:now,hits:t.hits+1});used.add(i);matched.add(t.id);
+    }
+    for(let i=0;i<detections.length;i++)if(!used.has(i))this.tracks.push({...detections[i],id:this.nextId++,last:now,first:now,hits:1});
+    const stable=this.tracks.filter(t=>t.hits>=2&&now-t.first>=250);
+    const observed=Math.min(12,stable.length);
+    if(observed!==this.candidate){this.candidate=observed;this.since=now;}
+    if(now-this.since>=(observed>this.count?500:1100))this.count=observed;
+    const near=stable.some(t=>now-t.last<=500&&t.size>=.085);
+    return {count:this.count,near};
+  }
+}
+const fitnessAudience=new FitnessAudience();
 let closingTurn=false,closedTurn=false,closeDrain=null,finalNotice=false;
 let audienceGroup=false,audienceCandidate=false,audienceSince=0,audienceSent=false,audienceLastSent=0;
-function syncAudience(now){if(!CHANGO||inviteActive||!ready||!socket||socket.readyState!==1||closingTurn||playing.size||audienceSent===audienceGroup||now-audienceLastSent<4500)return;socket.send(JSON.stringify({type:"audience",group:audienceGroup}));audienceSent=audienceGroup;audienceLastSent=now;}
+function syncAudience(now){if(inviteActive||!ready||!socket||socket.readyState!==1||closingTurn||playing.size||audienceSent===audienceGroup||now-audienceLastSent<4500)return;socket.send(JSON.stringify({type:"audience",group:audienceGroup}));audienceSent=audienceGroup;audienceLastSent=now;}
 function endChangoIfReady(){if(CHANGO&&finalNotice&&!playing.size){clearTimeout(closeDrain);closeDrain=setTimeout(()=>finish("¡Gracias! Que pase la siguiente persona."),250);}}
 let paired=false;
 let inviteActive=false,inviteAt=0,showCompleted=0,showSince=0,showVolume=1,showGain=null;
@@ -83,7 +112,7 @@ async function start(invitation=false){
     micInput=ctx.createMediaStreamSource(stream);micMute=ctx.createGain();
     micMute.gain.value=0;micInput.connect(worklet);worklet.connect(micMute);micMute.connect(ctx.destination);
     }
-    const url=new URL("ws",location.href);url.protocol="wss:";if(CHANGO){url.searchParams.set("profile","chango");if(invitation)url.searchParams.set("mode","invite");audienceSent=audienceGroup;audienceLastSent=performance.now();url.searchParams.set("group",audienceGroup?"1":"0");}
+    const url=new URL("ws",location.href);url.protocol="wss:";if(CHANGO){url.searchParams.set("profile","chango");if(invitation)url.searchParams.set("mode","invite");}audienceSent=audienceGroup;audienceLastSent=performance.now();url.searchParams.set("group",audienceGroup?"1":"0");
     const w=new WebSocket(url);socket=w;w.binaryType="arraybuffer";
 
     w.onmessage=e=>{
@@ -131,7 +160,7 @@ async function refresh(show=true){
   try{
     const r=await fetch("status",{cache:"no-store",credentials:"same-origin"});
     if(!r.ok)throw Error();
-    paired=(await r.json()).paired===true;
+    const data=await r.json();paired=data.paired===true;if(!CHANGO&&$("gymBrand"))$("gymBrand").textContent=data.gym_name||"LUKMI FITNESS";
     $("activation").hidden=paired;
     $("presence").disabled=!paired;
     $("start").disabled=!paired||!!ctx;
@@ -194,7 +223,7 @@ function disablePresence(){
     if(a!==ctx)a.close().catch(()=>{});
   }
   seenSince=null;absentSince=null;latched=false;
-  if(CHANGO){window.changoLook=0;audienceGroup=false;audienceCandidate=false;audienceSince=0;scheduleInvite();}
+  fitnessAudience.reset();audienceGroup=false;audienceCandidate=false;audienceSince=0;if($("audienceCount"))$("audienceCount").textContent="—";if(CHANGO){window.changoLook=0;scheduleInvite();}
   $("presence").textContent="Activar modo recepción";
   $("presenceInfo").textContent="Cámara desactivada";
 }
@@ -215,7 +244,7 @@ async function enablePresence(){
     await visionDeadline(standbyAudio.resume(),5000,"audio");
     if(id!==visionGeneration)return;
     stage="permiso de cámara";info.textContent="Esperando permiso de cámara…";
-    const pending=navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:320},height:{ideal:240}},audio:false});
+    const pending=navigator.mediaDevices.getUserMedia({video:{facingMode:CHANGO?"user":($("cameraFacing")?.value||"user"),width:{ideal:CHANGO?320:640},height:{ideal:CHANGO?240:480}},audio:false});
     pending.then(m=>{if(id!==visionGeneration)m.getTracks().forEach(t=>t.stop());},()=>{});
     const media=await visionDeadline(pending,15000,"permiso");
     if(id!==visionGeneration){media.getTracks().forEach(t=>t.stop());return;}
@@ -246,11 +275,19 @@ async function enablePresence(){
       try{
         const now=performance.now();
         const faces=detector.detectForVideo(video,now).detections;
-        const visible=faces.some(d=>{
+        let visible=faces.some(d=>{
           const b=d.boundingBox;
           return b&&b.width/video.videoWidth>=.15&&Math.abs((b.originX+b.width/2)/video.videoWidth-.5)<=.33;
         });
         info.textContent=visible?"Visitante detectado":"Recepción automática activa · buscando visitante";
+        if(!CHANGO){
+          const a=fitnessAudience.update(now,faces.map(d=>d.boundingBox),video.videoWidth,video.videoHeight);
+          audienceGroup=a.count>=2;
+          visible=a.near||!!ctx&&a.count>0;
+          $("audienceCount").textContent=String(a.count);
+          info.textContent=a.count?(a.near?"Visitantes en recepción":"Personas acercándose")+" · "+a.count:"Recepción automática activa · buscando visitantes";
+          syncAudience(now);
+        }
         if(CHANGO){
           const participants=faces.map(d=>d.boundingBox).filter(b=>b&&b.width/video.videoWidth>=.11&&Math.abs((b.originX+b.width/2)/video.videoWidth-.5)<=.46);
           const group=participants.length>=2;
