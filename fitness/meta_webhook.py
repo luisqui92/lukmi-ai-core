@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -14,6 +15,9 @@ from fitness.whatsapp_coach import WhatsAppCoach, RelayInput
 from fitness.tenancy import AuthorizationError
 from fitness.coach_ai import enhance
 from fitness.coach_presentation import present
+from fitness.delivery_status import delivery_statuses
+
+LOG=logging.getLogger("lukmi.meta.delivery")
 
 def private_file(path):
     p=Path(path)
@@ -83,6 +87,8 @@ def build_meta_router(registry):
             raise HTTPException(403,"Firma inválida")
         try:payload=json.loads(raw)
         except (ValueError,TypeError):raise HTTPException(400,"JSON inválido") from None
+        for status in delivery_statuses(payload,cfg["phone_id"]):
+            LOG.warning("WA_DELIVERY %s",json.dumps(status,separators=(",",":")))
         async with lock:
             def process():
                 try:
