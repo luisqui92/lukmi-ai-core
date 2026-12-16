@@ -77,7 +77,7 @@ def main():
                 authorized()
                 name=INTRO if i==0 else DAILY
                 record({"attempt":i+1,"template":name,"status":"reserved"})
-                try:send_template(cfg,token,args.phone,name,args.language)
+                try:receipt=send_template(cfg,token,args.phone,name,args.language)
                 except HTTPError as e:
                     err={}
                     try:err=json.loads(e.read(65536)).get("error",{})
@@ -87,6 +87,6 @@ def main():
                 except Exception as e:
                     record({"attempt":i+1,"status":"uncertain","error_type":type(e).__name__})
                     raise SystemExit("Prueba detenida; no se reintenta")
-                record({"attempt":i+1,"status":"accepted"})
+                record({"attempt":i+1,"status":"accepted",**receipt})
             record({"test":"complete","accepted":count})
 if __name__=="__main__":main()
