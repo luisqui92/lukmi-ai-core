@@ -80,4 +80,6 @@ def build_manager_router(registry):
     router.include_router(build_session_router(registry))
     from fitness.face_pilot import build_face_admin_router
     router.include_router(build_face_admin_router(registry))
+    from fitness.manager_devices import build_device_admin_router
+    router.include_router(build_device_admin_router(registry))
     return router
