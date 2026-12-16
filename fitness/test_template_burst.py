@@ -14,14 +14,16 @@ from fitness.meta_webhook import load_config,private_file
 from fitness.tenancy import TenantRegistry
 from fitness.whatsapp_coach import WhatsAppCoach
 from fitness.members import today
-from fitness.coach_reminders import INTRO,DAILY,send_template
+from fitness.coach_reminders import INTRO,DAILY,TEMPLATE_LANGUAGE,send_template
 
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--phone",required=True)
-    p.add_argument("--language",default="es")
+    p.add_argument("--language",default=TEMPLATE_LANGUAGE)
     p.add_argument("--three-minute-test",action="store_true",help="Seven sends at minutes 0,3,6,9,12,15,18 in a 20-minute window")
+    p.add_argument("--retry-template-rejected",action="store_true",help="One explicit retry only after a definite first-send 132001 rejection")
     args=p.parse_args()
+    if args.retry_template_rejected and not args.three_minute_test:raise SystemExit("Reintento permitido solo para prueba de 20 minutos")
     count,interval,window=(7,180,1200) if args.three_minute_test else (6,300,1800)
     if not re.fullmatch(r"591[67][0-9]{7}",args.phone) or not re.fullmatch(r"[a-z]{2}(?:_[A-Z]{2})?",args.language):
         raise SystemExit("Teléfono o idioma inválido")
@@ -50,6 +52,15 @@ def main():
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit("Ya existe una prueba en ejecución")
         ledger=root/("coach-template-test-"+today().isoformat()+("-3min-20min" if args.three_minute_test else "")+".jsonl")
+        if args.retry_template_rejected:
+            try: prior=[json.loads(line) for line in ledger.read_text().splitlines()]
+            except (OSError,ValueError):raise SystemExit("No existe registro verificable de rechazo anterior")
+            if (len(prior)!=3 or prior[0].get("test")!="started"
+                or prior[1].get("attempt")!=1 or prior[1].get("status")!="reserved"
+                or prior[2].get("attempt")!=1 or prior[2].get("http")!=404
+                or prior[2].get("code")!=132001):
+                raise SystemExit("Reintento bloqueado: no se confirma rechazo inicial sin envíos aceptados")
+            ledger=ledger.with_name(ledger.stem+"-corrected"+ledger.suffix)
         # Reserve one session per local day; an uncertain send must not be repeated blindly.
         try:fd=os.open(ledger,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
         except FileExistsError:raise SystemExit("Ya existe una prueba hoy; revisa el registro antes de repetir")
