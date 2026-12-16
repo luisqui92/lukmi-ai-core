@@ -19,7 +19,8 @@ class LiveGatewayTests(unittest.TestCase):
     def test_page(self):
         p=self.c.get(self.url)
         self.assertEqual(p.status_code,200)
-        self.assertIn("LUKMI FITNESS",p.text)
+        self.assertIn("CENTRO WELLNESS · ATLETIKA",p.text)
+        self.assertIn("bankQRImage",p.text)
         self.assertEqual(p.headers["cache-control"],"no-store")
         self.assertIn("frame-ancestors 'none'",p.headers["content-security-policy"])
     def test_assets(self):
