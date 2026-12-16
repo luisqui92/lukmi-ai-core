@@ -5,6 +5,8 @@ from uuid import uuid4
 from fitness.enrollment import Enrollment
 from fitness.business import BusinessError
 from fitness.tenancy import AuthorizationError
+from fitness.bank_qr import read_qr
+from fitness.enrollment import price
 
 class LiveEnrollment:
     def __init__(self,registry,principal):
@@ -48,6 +50,11 @@ class LiveEnrollment:
             result={"ok":r.get("intent")=="enrollment_registered","message":r.get("reply","No se registró la solicitud."),"reference":r.get("reference"),"payment_confirmed":False,"membership_active":False}
             if result["ok"]:
                 result.update(payment_status=r.get("payment_status","not_connected"),amount_minor=r.get("amount_minor"),qr=None)
+                qr=read_qr(self.registry.fitness_service(self.principal),include_image=True)
+                if qr["configured"]:
+                    result["qr"]=qr["png"]
+                    result["beneficiary"]=qr["beneficiary"]
+                    result["message"]="Solicitud registrada. Referencia "+str(result["reference"])+". Importe: "+price(result["amount_minor"])+" bolivianos. El QR del gimnasio está en pantalla. Comprueba el beneficiario, introduce el importe indicado y muestra el comprobante a recepción. El pago y la membresía aún no están confirmados."
                 self.completed=(nonce,result)
             return result
         except (AuthorizationError,BusinessError):
