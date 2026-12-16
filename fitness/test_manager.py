@@ -71,3 +71,24 @@ class ManagerTests(unittest.TestCase):
         self.assertFalse(self.overview(self.bt).json()["bank_qr"]["configured"])
         self.assertEqual(self.client.put(url,json={"png":""},headers={"X-Admin-Token":self.at}).status_code,200)
         self.assertFalse(self.overview(self.at).json()["bank_qr"]["configured"])
+
+    def test_panel_unified(self):
+        p=self.client.get(self.base+"manager/")
+        for key in ("deviceForm","faceRegistrations","bankQRForm","deviceActivation","paymentForm"):
+            self.assertIn('id="'+key+'"',p.text)
+    def test_managed_devices(self):
+        from fitness.live_pairing import Pairings
+        from fitness.tenancy import AuthorizationError
+        url=self.base+"admin/devices"
+        self.assertEqual(self.client.post(url,json={"name":"Tablet"},headers={"X-Admin-Token":self.dt}).status_code,401)
+        d=self.client.post(url,json={"name":"Tablet"},headers={"X-Admin-Token":self.at})
+        self.assertEqual(d.status_code,200)
+        row=d.json()
+        pairings=Pairings(self.r)
+        cookie=pairings.redeem_ticket(row["ticket"])
+        self.assertEqual(pairings.resolve(cookie).credential_id,row["id"])
+        self.assertEqual(self.client.get(url,headers={"X-Admin-Token":self.bt}).json()["items"],[])
+        self.assertEqual(self.client.delete(url+"/"+row["id"],headers={"X-Admin-Token":self.bt}).status_code,404)
+        self.assertEqual(self.client.delete(url+"/"+row["id"],headers={"X-Admin-Token":self.at}).status_code,200)
+        with self.assertRaises(AuthorizationError):pairings.resolve(cookie)
+        self.assertEqual(self.client.get(self.base+"admin/face/registrations",headers={"X-Admin-Token":self.dt}).status_code,401)
