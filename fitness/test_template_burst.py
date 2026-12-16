@@ -1,4 +1,4 @@
-"""Explicit one-recipient template test: six messages, five minutes apart.
+"""Explicit one-recipient template test: bounded five- or three-minute cadence.
 No bulk sending, no daily timer changes, no automatic retry.
 """
 import argparse
@@ -20,7 +20,9 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--phone",required=True)
     p.add_argument("--language",default="es")
+    p.add_argument("--three-minute-test",action="store_true",help="Seven sends at minutes 0,3,6,9,12,15,18 in a 20-minute window")
     args=p.parse_args()
+    count,interval,window=(7,180,1200) if args.three_minute_test else (6,300,1800)
     if not re.fullmatch(r"591[67][0-9]{7}",args.phone) or not re.fullmatch(r"[a-z]{2}(?:_[A-Z]{2})?",args.language):
         raise SystemExit("Teléfono o idioma inválido")
     root=Path("/opt/lukmi-ai/data")
@@ -47,7 +49,7 @@ def main():
     with (root/"coach-template-test.lock").open("a+") as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit("Ya existe una prueba en ejecución")
-        ledger=root/("coach-template-test-"+today().isoformat()+".jsonl")
+        ledger=root/("coach-template-test-"+today().isoformat()+("-3min-20min" if args.three_minute_test else "")+".jsonl")
         # Reserve one session per local day; an uncertain send must not be repeated blindly.
         try:fd=os.open(ledger,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
         except FileExistsError:raise SystemExit("Ya existe una prueba hoy; revisa el registro antes de repetir")
@@ -56,11 +58,11 @@ def main():
                 line=json.dumps(data,ensure_ascii=False)
                 log.write(line+"\n");log.flush();os.fsync(log.fileno());print(line,flush=True)
             start=time.monotonic()
-            record({"test":"started","count":6,"interval_seconds":300})
-            for i in range(6):
-                delay=start+i*300-time.monotonic()
+            record({"test":"started","count":count,"interval_seconds":interval,"window_seconds":window})
+            for i in range(count):
+                delay=start+i*interval-time.monotonic()
                 if delay>0:time.sleep(delay)
-                if time.monotonic()-start>1800:raise SystemExit("Ventana de prueba finalizada")
+                if time.monotonic()-start>=window:raise SystemExit("Ventana de prueba finalizada")
                 authorized()
                 name=INTRO if i==0 else DAILY
                 record({"attempt":i+1,"template":name,"status":"reserved"})
@@ -75,5 +77,5 @@ def main():
                     record({"attempt":i+1,"status":"uncertain","error_type":type(e).__name__})
                     raise SystemExit("Prueba detenida; no se reintenta")
                 record({"attempt":i+1,"status":"accepted"})
-            record({"test":"complete","accepted":6})
+            record({"test":"complete","accepted":count})
 if __name__=="__main__":main()
