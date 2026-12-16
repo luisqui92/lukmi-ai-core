@@ -19,7 +19,8 @@ class LiveGatewayTests(unittest.TestCase):
     def test_page(self):
         p=self.c.get(self.url)
         self.assertEqual(p.status_code,200)
-        self.assertIn("CENTRO WELLNESS · ATLETIKA",p.text)
+        self.assertIn("LUKMI FITNESS",p.text)
+        self.assertIn("audienceCount",p.text)
         self.assertIn("bankQRImage",p.text)
         self.assertEqual(p.headers["cache-control"],"no-store")
         self.assertIn("frame-ancestors 'none'",p.headers["content-security-policy"])
@@ -57,3 +58,29 @@ class LiveGatewayTests(unittest.TestCase):
             w.send_json({"token":self.r.issue(self.t,"admin")[1]})
             with self.assertRaises(WebSocketDisconnect) as e:w.receive_json()
             self.assertEqual(e.exception.code,1008)
+
+    def test_fitness_group_greeting(self):
+        from fitness.live_gateway import fitness_greeting
+        self.assertIn("ustedes",fitness_greeting(True))
+        self.assertIn("singular",fitness_greeting(False))
+        self.assertIn("No afirmes reconocer",fitness_greeting(True))
+    def test_anonymous_group_tracking(self):
+        import shutil,subprocess
+        node=shutil.which("node")
+        if not node:self.skipTest("Node no disponible")
+        js=Path(__file__).with_name("live_audio.js").read_text()
+        tracker=js[js.index("class FitnessAudience"):js.index("const fitnessAudience=")]
+        program=tracker+"""
+const assert=require('node:assert/strict');
+const a=new FitnessAudience();
+const boxes=[30,130,230,330,430].map(originX=>({originX,originY:100,width:64,height:85}));
+for(let t=0;t<=1000;t+=250)a.update(t,boxes,640,480);
+assert.equal(a.count,5);
+a.update(1250,boxes.slice(0,3),640,480);assert.equal(a.count,5);
+for(let t=1500;t<=4000;t+=250)a.update(t,boxes.slice(0,3),640,480);
+assert.equal(a.count,3);
+for(let t=4250;t<=7500;t+=250)a.update(t,[],640,480);
+assert.equal(a.count,0);assert.equal(a.tracks.length,0);
+a.reset();assert.equal(a.count,0);
+"""
+        subprocess.run([node,"-e",program],check=True,capture_output=True,text=True,timeout=10)
