@@ -78,3 +78,15 @@ class LiveEnrollmentTests(unittest.TestCase):
         self.e.decide(self.proposal(),False)
         with self.s.connection() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM payment_requests").fetchone()[0],0)
+
+    def test_qr_only_after_confirmation(self):
+        from fitness.bank_qr import BankQR,save_qr
+        from fitness.test_bank_qr import sample_png
+        save_qr(self.s,BankQR(png=sample_png(),beneficiary="Demo",confirmed=True))
+        result,p=self.e.prepare({"plan_code":"mensual"})
+        self.assertNotIn("qr",result)
+        r=self.e.decide(p["nonce"],True)
+        self.assertEqual(r["qr"],sample_png())
+        self.assertEqual(r["beneficiary"],"Demo")
+        self.assertFalse(r["payment_confirmed"])
+        self.assertFalse(r["membership_active"])
