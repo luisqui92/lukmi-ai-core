@@ -92,3 +92,17 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.client.delete(url+"/"+row["id"],headers={"X-Admin-Token":self.at}).status_code,200)
         with self.assertRaises(AuthorizationError):pairings.resolve(cookie)
         self.assertEqual(self.client.get(self.base+"admin/face/registrations",headers={"X-Admin-Token":self.dt}).status_code,401)
+
+    def test_member_dossier_and_reports(self):
+        from fitness.members import Members
+        s=self.r.fitness_service(self.r.authenticate(self.at,"fitness","admin"))
+        member=Members(s).register("MEM01","Socio A")
+        url=self.base+"admin/members/"+member["id"]+"/dossier"
+        self.assertEqual(self.client.get(url,headers={"X-Admin-Token":self.dt}).status_code,401)
+        self.assertEqual(self.client.get(url,headers={"X-Admin-Token":self.bt}).status_code,404)
+        d=self.client.get(url,headers={"X-Admin-Token":self.at}).json()
+        self.assertEqual(d["member"]["reference"],"MEM01")
+        self.assertFalse(d["whatsapp_linked"])
+        self.assertEqual(d["payments"],[])
+        self.assertEqual(self.client.get(self.base+"admin/reports",headers={"X-Admin-Token":self.bt}).json()["active_members"],0)
+        self.assertEqual(self.client.get(self.base+"admin/reports",headers={"X-Admin-Token":self.at}).json()["active_members"],1)
