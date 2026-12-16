@@ -64,6 +64,9 @@ def chango_greeting(group=False,dynamic=None):
         return "Hay varias personas participando. Saluda naturalmente: ¡Hola! ¿Cómo están? Soy Chan’Go. Invítalos a participar juntos; usa ustedes y plurales. No preguntes todos sus nombres, no menciones creadores salvo que pregunten."+choice
     return "Empieza naturalmente: ¡Hola! ¿Cómo estás? Soy Chan’Go. Pregunta cómo quiere que le llames. No menciones tus creadores ni el proyecto salvo que te pregunten."+choice
 
+def fitness_greeting(group):
+    return ("Da una bienvenida breve al grupo usando ustedes; ofrece ayuda con planes o ingreso." if group else "Da una bienvenida breve en singular y ofrece ayuda con planes o ingreso.")+" No afirmes reconocer identidades, registrar ingresos ni conocer membresías por la cámara."
+
 async def relay(browser, gemini, registry, principal, profile="fitness", group=False, dynamic=None):
     chango=profile=="chango"
     closing=asyncio.Event()
@@ -74,7 +77,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness", group=F
     async def event(kind, **extra):
         await browser.send_json({"type":kind,**extra})
     await event("ready")
-    await gemini.send(json.dumps({"realtimeInput":{"text":chango_greeting(group,dynamic) if chango else "Inicia la atención con un saludo breve."}}))
+    await gemini.send(json.dumps({"realtimeInput":{"text":chango_greeting(group,dynamic) if chango else fitness_greeting(group)}}))
     async def upload():
         nonlocal group
         last_audience=0.0
@@ -91,7 +94,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness", group=F
                 raw=message["text"]
                 if len(raw)>256: raise ValueError("Mensaje inválido")
                 command=json.loads(raw)
-                if chango:
+                if chango or isinstance(command,dict) and command.get("type")=="audience":
                     if not isinstance(command,dict) or set(command)!={"type","group"} or command["type"]!="audience" or type(command["group"]) is not bool:
                         raise ValueError("Comando no autorizado")
                     now=time.monotonic()
@@ -101,7 +104,7 @@ async def relay(browser, gemini, registry, principal, profile="fitness", group=F
                     last_audience=now
                     audience_changes+=1
                     context="Ahora participan varias personas: usa ustedes y plurales" if group else "Ahora participa una persona: usa el singular"
-                    await gemini.send(json.dumps({"realtimeInput":{"text":context+". Es un ajuste de contexto, no una pregunta. No saludes de nuevo ni inicies otro tema. Mantén la dinámica actual y permite responder; si estás esperando una respuesta, no reveles la solución."}}))
+                    await gemini.send(json.dumps({"realtimeInput":{"text":context+(". Es un ajuste de contexto, no una pregunta. No saludes de nuevo ni inicies otro tema. Mantén la dinámica actual y permite responder; si estás esperando una respuesta, no reveles la solución." if chango else ". Ajuste de audiencia anónimo, no una pregunta. Continúa la atención sin reiniciar, sin repetir saludos ni afirmar identidades o asistencias. No interrumpas una inscripción pendiente.")}}))
                     continue
                 if not isinstance(command,dict) or set(command)!={"type","nonce"} or command["type"] not in ("enroll_confirm","enroll_cancel") or not isinstance(command["nonce"],str):
                     raise ValueError("Mensaje inválido")
@@ -224,11 +227,13 @@ def build_live_router(registry):
     @router.get("/live/status")
     def status(request:Request):
         try:
-            pairings.resolve(request.cookies.get(COOKIE))
+            principal=pairings.resolve(request.cookies.get(COOKIE))
+            from fitness.reception_info import get_info
+            gym_name=get_info(registry.fitness_service(principal))["name"]
             active=True
         except AuthorizationError:
-            active=False
-        return JSONResponse({"paired":active},headers={"Cache-Control":"no-store"})
+            active=False;gym_name=""
+        return JSONResponse({"paired":active,"gym_name":gym_name},headers={"Cache-Control":"no-store"})
     @router.post("/live/pair")
     def pair(body:PairRequest,request:Request):
         check_origin(request)
@@ -357,7 +362,7 @@ def build_live_router(registry):
                     first=json.loads(await asyncio.wait_for(gemini.recv(),timeout=12))
                     if "setupComplete" not in first:
                         raise ValueError("Configuración rechazada")
-                    await relay(browser,gemini,registry,principal,profile,group=profile=="chango" and browser.query_params.get("group")=="1",dynamic=dynamics.take() if profile=="chango" else None)
+                    await relay(browser,gemini,registry,principal,profile,group=browser.query_params.get("group")=="1",dynamic=dynamics.take() if profile=="chango" else None)
             await browser.close()
         except WebSocketDisconnect:
             pass
