@@ -72,3 +72,31 @@ class CityTests(unittest.TestCase):
         demo.run("cancel")
         self.assertEqual(demo.run("qr")["status"],"not_started")
         self.assertIn("código de verificación",lookup("quiero pagar los impuestos de mi carro")["text"])
+
+
+    def test_route_planner(self):
+        from fitness.city_services_demo import route
+        r=route("Paseo Aranjuez","Circunvalación")
+        self.assertEqual(r["status"],"direct")
+        self.assertIn("220 rosado",[x["linea"] for x in r["opciones"]])
+        self.assertEqual(route("América y Potosí","Plaza Colón")["status"],"direct")
+        self.assertEqual(route("Paseo Aranjuez","aeropuerto")["status"],"unknown")
+        self.assertEqual(route("","Plaza Colón")["status"],"missing")
+    def test_demo_incident(self):
+        import sqlite3
+        from fitness.city_services_demo import Reports
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            r=Reports(root)
+            self.assertEqual(r.run("confirm")["status"],"not_confirmed")
+            self.assertEqual(r.run("prepare","bache","América y Pando")["status"],"confirm")
+            self.assertEqual(r.run("cancel")["status"],"cancelled")
+            self.assertEqual(r.run("confirm")["status"],"not_confirmed")
+            r.run("prepare","bache","América y Pando")
+            result=r.run("confirm")
+            self.assertEqual(result["status"],"registered_demo")
+            self.assertTrue(result["codigo"].startswith("DEMO-"))
+            self.assertEqual(r.run("status"),result)
+            self.assertEqual(r.run("confirm")["status"],"not_confirmed")
+            with sqlite3.connect(root/"city-reports-demo.sqlite") as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM reports").fetchone()[0],1)
