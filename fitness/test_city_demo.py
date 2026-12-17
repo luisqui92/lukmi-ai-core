@@ -55,3 +55,20 @@ class CityTests(unittest.TestCase):
             self.assertEqual(gate.confirm(root)["status"],"requested")
             self.assertEqual(gate.confirm(root)["status"],"not_confirmed")
             call.assert_called_once_with(root)
+
+
+    def test_tax_rehearsal(self):
+        from fitness.city_tax_demo import TaxDemo
+        demo=TaxDemo()
+        self.assertEqual(demo.run("qr")["status"],"not_started")
+        self.assertEqual(demo.run("begin")["total_bs"],1000)
+        self.assertEqual(demo.run("qr")["status"],"select_first")
+        self.assertEqual(demo.run("2025")["total_bs"],480)
+        self.assertEqual(demo.run("2026")["total_bs"],520)
+        self.assertEqual(demo.run("both")["total_bs"],1000)
+        result=demo.run("qr")
+        self.assertEqual(result["status"],"simulated_proforma")
+        self.assertIn("ficticios",result["notice"])
+        demo.run("cancel")
+        self.assertEqual(demo.run("qr")["status"],"not_started")
+        self.assertIn("código de verificación",lookup("quiero pagar los impuestos de mi carro")["text"])
