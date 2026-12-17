@@ -31,9 +31,9 @@ def make_setup(registry):
     s["systemInstruction"]={"parts":[{"text":PROMPT}]}
     s["tools"]=[{"functionDeclarations":[{"name":"consultar_ciudad","description":"Consulta el catálogo urbano y devuelve los hechos para responder solo por voz. Única fuente de hechos locales.","parameters":{"type":"OBJECT","properties":{"consulta":{"type":"STRING"}},"required":["consulta"]}}]}]
     s["tools"][0]["functionDeclarations"].extend([
-        {"name":"solicitar_operador","description":"Preparar solicitud al operador privado de la demo. No inicia llamada.","parameters":{"type":"OBJECT","properties":{}}},
-        {"name":"confirmar_operador","description":"Iniciar llamada privada exclusivamente después de un sí explícito a la pregunta de confirmación en un turno posterior.","parameters":{"type":"OBJECT","properties":{}}},
-        {"name":"cancelar_operador","description":"Cancelar la solicitud pendiente si el usuario rechaza o cambia de tema.","parameters":{"type":"OBJECT","properties":{}}}
+        {"name":"solicitar_operador","description":"Preparar solicitud al operador privado de la demo. No inicia llamada."},
+        {"name":"confirmar_operador","description":"Iniciar llamada privada exclusivamente después de un sí explícito a la pregunta de confirmación en un turno posterior."},
+        {"name":"cancelar_operador","description":"Cancelar la solicitud pendiente si el usuario rechaza o cambia de tema."}
     ])
     return url,setup
 def build_city_router(registry):
@@ -104,7 +104,7 @@ def build_city_router(registry):
                                 for fc in calls:
                                     count+=1
                                     if count>20:raise ValueError("tool limit")
-                                    a=fc.get("args",{})
+                                    a=fc.get("args") or {}
                                     name=fc.get("name")
                                     if not isinstance(a,dict):raise ValueError("tool")
                                     if name=="consultar_ciudad" and isinstance(a.get("consulta"),str):
@@ -144,7 +144,7 @@ def build_city_router(registry):
                         await asyncio.gather(*tasks,return_exceptions=True)
         except WebSocketDisconnect:pass
         except Exception as e:
-            LOG.warning("City voice closed: %s",type(e).__name__)
+            LOG.warning("City voice closed: %s; provider_close=%s; http_status=%s",type(e).__name__,getattr(getattr(e,"rcvd",None),"code",None),getattr(getattr(e,"response",None),"status_code",None))
             try:await ws.send_json({"type":"error","message":"Voz no disponible o sesión terminada. Toca la cara para volver a intentar."})
             except Exception:pass
         finally:
