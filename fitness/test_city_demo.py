@@ -36,3 +36,22 @@ class CityTests(unittest.TestCase):
                 self.assertTrue(result["url"].startswith("https://"))
         self.assertEqual(lookup("necesito policía en la plaza")["kind"],"emergency")
         self.assertIn("no calculamos",lookup("micro al Cristo")["text"])
+
+
+    def test_operator_confirmation(self):
+        from unittest.mock import patch
+        from fitness.city_call_bridge import Confirmation
+        gate=Confirmation()
+        with patch("fitness.city_call_bridge.request_call",return_value={"status":"requested"}) as call:
+            root=Path("/tmp")
+            self.assertEqual(gate.confirm(root)["status"],"not_confirmed")
+            gate.offer()
+            self.assertEqual(gate.confirm(root)["status"],"not_confirmed")
+            gate.turn_finished()
+            gate.cancel()
+            self.assertEqual(gate.confirm(root)["status"],"not_confirmed")
+            gate.offer()
+            gate.turn_finished()
+            self.assertEqual(gate.confirm(root)["status"],"requested")
+            self.assertEqual(gate.confirm(root)["status"],"not_confirmed")
+            call.assert_called_once_with(root)
