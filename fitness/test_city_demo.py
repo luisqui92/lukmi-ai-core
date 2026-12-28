@@ -9,6 +9,15 @@ class CityTests(unittest.TestCase):
         self.assertIn("G",lookup("micro G")["title"])
         self.assertIn("no llama",lookup("policia")["text"])
         self.assertIn("no calculamos",lookup("micro al aeropuerto")["text"])
+    def test_emergencies(self):
+        for text in ("policía","necesito ambulancia","hay un incendio","¡Me robaron!","me están robando","hubo un accidente",
+                     "un ladrón","se desmayó una persona","mi amigo no respira","atropellaron a un señor","hay fuego en la tienda"):
+            with self.subTest(text):
+                self.assertEqual(lookup(text)["kind"],"emergency")
+        for text in ("micro a circunvalación","quiero visitar el Cristo","hay un bache","dónde hay una farmacia",
+                     "requisitos de licencia","museo de robots","asfalto roto en la calle"):
+            with self.subTest(text):
+                self.assertNotEqual(lookup(text)["kind"],"emergency")
     def test_auth(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"city-demo.json";key="a"*43

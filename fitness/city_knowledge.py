@@ -7,9 +7,17 @@ def norm(text):
     return " ".join(re.sub(r"[^a-z0-9 ]"," ","".join(c for c in unicodedata.normalize("NFKD",text.lower()) if not unicodedata.combining(c))).split())
 def card(title,text,source="",url="",kind="info"):
     return {"title":title,"text":text,"source":source,"url":url,"kind":kind}
+# Matched on normalized text. Prefer showing the emergency card by mistake over missing one.
+EMERGENCY=re.compile(r"policia|emergencia|bombero|auxilio|socorro|ambulancia|"
+    r"\b(?:incendi\w*|se quema\w*|quemando\w*|hay (?:fuego|humo)|explosion\w*|explot[oa]|fuga de gas|"
+    r"rob[oa]|robos|roban\w*|robar\w*|robaron|robando\w*|asalt\w*|ladron\w*|ratero\w*|secuestr\w*|"
+    r"accidente\w*|choque|chocaron|choco|atropell\w*|desmay\w*|inconsciente|infarto|no respira|"
+    r"herid[oa]s?|sangr\w*|convulsion\w*|ahog\w*|apunal\w*|dispar(?:o|os|aron)|me pegan?|me pego|golpearon|"
+    r"agresion\w*|violacion|violaron|violencia|amenaz\w*|suicid\w*|matar(?:me|lo|la)|"
+    r"ayuda urgente|urgencias?)\b")
 def lookup(text):
     q=norm(text)
-    if any(x in q for x in ("policia","emergencia","bombero","auxilio","socorro","ambulancia")):
+    if EMERGENCY.search(q):
         return card("Emergencias · 110 / 119","Si es una emergencia real, llama desde un teléfono al 110 (Policía) o al 119 (Bomberos), según corresponda, o pide ayuda presencial. Este tótem es una demostración: no llama ni despacha ayuda. La ubicación real debe confirmarse.","Policía Boliviana",POLICE,"emergency")
     if any(x in q for x in ("bache","basura","luminaria","reportar","reporte")):
         return card("Reporte ciudadano · demostración","Puedes ensayar el reporte de un problema urbano indicando únicamente tipo de incidencia y referencia pública. No se enviará a la Alcaldía ni se emitirá un número de trámite real.","Prototipo LUKMI","","report")
