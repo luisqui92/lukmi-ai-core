@@ -14,6 +14,15 @@ class CoachAITests(unittest.TestCase):
         self.assertEqual(route("¿Cuándo vence mi membresía?"),"")
         self.assertEqual(route("Cuéntame de política"),"")
         self.assertEqual(route("Tengo dolor de espalda"),"safety")
+    def test_safety_variants(self):
+        for text in ("me duele la rodilla, ¿qué ejercicio hago?","tengo lesiones, ¿qué rutina hago?","estoy lesionada, ¿qué ejercicios hago?",
+                     "tengo dolores en la espalda","soy hipertenso, ¿qué rutina hago?","me lastimé el hombro entrenando",
+                     "me siento mareada al entrenar","tengo 15 años, ¿qué rutina hago?"):
+            with self.subTest(text):
+                self.assertEqual(route(text),"safety")
+        for text in ("rutina de peso muerto","tengo 30 años, ¿qué rutina hago?","ejercicios de pecho y espalda"):
+            with self.subTest(text):
+                self.assertEqual(route(text),"training")
     def test_context_and_budget(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);r=TenantRegistry(root/"commercial")

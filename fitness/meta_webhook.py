@@ -16,6 +16,7 @@ from fitness.tenancy import AuthorizationError
 from fitness.coach_ai import enhance
 from fitness.coach_presentation import present
 from fitness.delivery_status import delivery_statuses
+from fitness.reply_outbox import ReplyOutbox
 
 LOG=logging.getLogger("lukmi.meta.delivery")
 
@@ -96,11 +97,25 @@ def build_meta_router(registry):
                     svc=WhatsAppCoach(registry.fitness_service(principal))
                     token=private_file(registry.root.parent/"meta.key")
                     dedicated=cfg.get("dedicated_fitness") is True
+                    outbox=ReplyOutbox(svc.service)
+                    failed=False
                     for msg in messages(payload,cfg["phone_id"],dedicated=dedicated):
-                        result=svc.receive(msg,dedicated=dedicated)
-                        reply=enhance(svc.service,registry.root.parent,msg,result,dedicated=dedicated)
-                        reply=present(svc.service,msg.sender,msg.text,reply,dedicated=dedicated)
-                        if reply:send_text(cfg,token,msg.sender,reply)
+                        # One failure must not block other messages; the 502 makes Meta retry.
+                        try:
+                            reply=outbox.pending(msg.message_id)
+                            if not reply:
+                                result=svc.receive(msg,dedicated=dedicated)
+                                if not result.get("reply"):continue
+                                outbox.save(msg.message_id,result["reply"])
+                                reply=enhance(svc.service,registry.root.parent,msg,result,dedicated=dedicated)
+                                reply=present(svc.service,msg.sender,msg.text,reply,dedicated=dedicated)
+                                outbox.save(msg.message_id,reply)
+                            outbox.deliver(msg.message_id,reply,lambda text:send_text(cfg,token,msg.sender,text))
+                        except Exception as exc:
+                            failed=True
+                            LOG.warning("WA_REPLY_FAILED %s",type(exc).__name__)
+                    if failed:raise HTTPException(502,"No se completó el procesamiento")
+                except HTTPException:raise
                 except AuthorizationError:raise HTTPException(503,"Vinculación no disponible") from None
                 except Exception:raise HTTPException(502,"No se completó el procesamiento") from None
             await asyncio.to_thread(process)
